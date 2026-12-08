@@ -187,122 +187,22 @@ export type TickListener = (
 ) => void;
 
 export class MarketFeedManager {
-  private ws: WebSocket | null = null;
   private activeSymbol = "1HZ10V";
   private histories: Map<string, TickPoint[]> = new Map();
   private listeners: Set<TickListener> = new Set();
   private fallbackTimers: Map<string, number> = new Map();
-  private wsConnected = false;
-  private wsFailed = false;
-  private wsSubId: string | null = null;
 
   constructor() {
     for (const inst of INSTRUMENTS) {
       this.histories.set(inst.symbol, generateInitialHistory(inst, 240));
     }
     this.startBackgroundEngines();
-    this.tryConnectDerivWS();
-  }
-
-  private tryConnectDerivWS() {
-    if (typeof window === "undefined" || typeof WebSocket === "undefined") return;
-    try {
-      const ws = new WebSocket("wss://ws.derivws.com/websockets/v3?app_id=1089");
-      this.ws = ws;
-
-      const timeoutId = window.setTimeout(() => {
-        if (!this.wsConnected) {
-          this.wsFailed = true;
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
-        }
-      }, 3500);
-
-      ws.onopen = () => {
-        window.clearTimeout(timeoutId);
-        this.wsConnected = true;
-        this.wsFailed = false;
-        this.subscribeWS(this.activeSymbol);
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          const inst = INSTRUMENTS.find((i) => i.symbol === (data.echo_req?.ticks_history || data.tick?.symbol));
-          if (data.msg_type === "history" && data.history && inst) {
-            const prices: number[] = data.history.prices ?? [];
-            const times: number[] = data.history.times ?? [];
-            if (prices.length > 0) {
-              const pts: TickPoint[] = prices.map((p, idx) => {
-                const { formatted, lastDigit } = formatQuote(Number(p), inst.decimals);
-                return {
-                  epoch: (times[idx] ?? Math.floor(Date.now() / 1000)) * 1000,
-                  quote: Number(p),
-                  formatted,
-                  lastDigit,
-                };
-              });
-              this.histories.set(inst.symbol, pts.slice(-500));
-              this.notify(inst.symbol, "live");
-            }
-          } else if (data.msg_type === "tick" && data.tick && inst) {
-            if (data.subscription?.id) {
-              this.wsSubId = data.subscription.id;
-            }
-            const quote = Number(data.tick.quote);
-            const epoch = Number(data.tick.epoch) * 1000;
-            const { formatted, lastDigit } = formatQuote(quote, inst.decimals);
-            const list = this.histories.get(inst.symbol) ?? [];
-            const next = [...list, { epoch, quote, formatted, lastDigit }].slice(-500);
-            this.histories.set(inst.symbol, next);
-            this.notify(inst.symbol, "live");
-          }
-        } catch {
-          // ignore malformed WS frames
-        }
-      };
-
-      ws.onerror = () => {
-        this.wsConnected = false;
-        this.wsFailed = true;
-      };
-
-      ws.onclose = () => {
-        this.wsConnected = false;
-      };
-    } catch {
-      this.wsFailed = true;
-    }
-  }
-
-  private subscribeWS(symbol: string) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    if (this.wsSubId) {
-      this.ws.send(JSON.stringify({ forget: this.wsSubId }));
-      this.wsSubId = null;
-    }
-    this.ws.send(
-      JSON.stringify({
-        ticks_history: symbol,
-        adjust_start_time: 1,
-        count: 240,
-        end: "latest",
-        style: "ticks",
-        subscribe: 1,
-      })
-    );
   }
 
   private startBackgroundEngines() {
     if (typeof window === "undefined") return;
     for (const inst of INSTRUMENTS) {
       const id = window.setInterval(() => {
-        if (this.wsConnected && inst.symbol === this.activeSymbol && !this.wsFailed) {
-          return;
-        }
         const list = this.histories.get(inst.symbol) ?? [];
         const last = list[list.length - 1]?.quote ?? inst.basePrice;
         const tick = generateNextTick(inst, last);
@@ -316,9 +216,10 @@ export class MarketFeedManager {
 
   setActiveSymbol(symbol: string) {
     this.activeSymbol = symbol;
-    if (this.wsConnected) {
-      this.subscribeWS(symbol);
-    }
+  }
+
+  getActiveSymbol(): string {
+    return this.activeSymbol;
   }
 
   getHistory(symbol: string): TickPoint[] {

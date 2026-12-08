@@ -343,6 +343,12 @@ const INITIAL_CHAT: ChatMessage[] = [
   },
 ];
 
+let uniqueSeq = 0;
+function createUniqueId(prefix: string): string {
+  uniqueSeq += 1;
+  return `${prefix}-${Date.now().toString().slice(-6)}-${uniqueSeq}`;
+}
+
 function loadSaved<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try {
@@ -418,6 +424,14 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [positions, setPositions] = useState<Position[]>(() =>
     loadSaved<Position[]>("paloption_positions", INITIAL_CLOSED)
   );
+  const positionsRef = useRef<Position[]>(positions);
+  positionsRef.current = positions;
+
+  const demoBalanceRef = useRef<number>(demoBalance);
+  demoBalanceRef.current = demoBalance;
+  const realBalanceRef = useRef<number>(realBalance);
+  realBalanceRef.current = realBalance;
+
   const [transactions, setTransactions] = useState<TransactionRecord[]>(() =>
     loadSaved<TransactionRecord[]>("paloption_transactions", INITIAL_TRANSACTIONS)
   );
@@ -486,7 +500,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const pushToast = useCallback((toast: Omit<ToastItem, "id">) => {
-    const id = `TST-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const id = createUniqueId("TST");
     setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -573,120 +587,134 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const settleTick = useCallback(
     (symbol: string, tick: TickPoint) => {
-      setPositions((prev) => {
-        let changed = false;
-        const settledBatch: Position[] = [];
+      const prev = positionsRef.current;
+      let changed = false;
+      const settledBatch: Position[] = [];
 
-        const nextPositions = prev.map((pos) => {
-          if (pos.status !== "open" || pos.instrumentSymbol !== symbol) return pos;
-          changed = true;
-          const remaining = pos.ticksRemaining - 1;
-          if (remaining > 0) {
-            return { ...pos, ticksRemaining: remaining };
-          }
-
-          const d = tick.lastDigit;
-          let won = false;
-          if (pos.direction === "EVEN") won = d % 2 === 0;
-          else if (pos.direction === "ODD") won = d % 2 !== 0;
-          else if (pos.direction === "MATCH") won = d === (pos.barrierDigit ?? 0);
-          else if (pos.direction === "DIFFER") won = d !== (pos.barrierDigit ?? 0);
-          else if (pos.direction === "OVER") won = d > (pos.barrierDigit ?? 4);
-          else if (pos.direction === "UNDER") won = d < (pos.barrierDigit ?? 5);
-
-          const profitLoss = won
-            ? Number((pos.payout - pos.stake).toFixed(2))
-            : -pos.stake;
-
-          const closedPos: Position = {
-            ...pos,
-            ticksRemaining: 0,
-            exitPrice: tick.formatted,
-            exitDigit: d,
-            exitTime: tick.epoch,
-            status: won ? "won" : "lost",
-            profitLoss,
-          };
-          settledBatch.push(closedPos);
-          return closedPos;
-        });
-
-        if (!changed) return prev;
-
-        if (settledBatch.length > 0) {
-          for (const settled of settledBatch) {
-            const isWin = settled.status === "won";
-            if (isWin) {
-              soundEngine.playWin(soundEnabled);
-              if (settled.accountType === "demo") {
-                setDemoBalance((b) => Number((b + settled.payout).toFixed(2)));
-              } else {
-                setRealBalance((b) => Number((b + settled.payout).toFixed(2)));
-              }
-            } else {
-              soundEngine.playLoss(soundEnabled);
-            }
-
-            setTransactions((txs) => [
-              {
-                id: `TX-${Date.now().toString().slice(-6)}`,
-                type: isWin ? "trade_payout" : "trade_stake",
-                accountType: settled.accountType,
-                amount: isWin ? settled.payout : -settled.stake,
-                balanceAfter: 0,
-                reference: settled.id,
-                status: "completed",
-                timestamp: Date.now(),
-                description: `${settled.direction} ${isWin ? "Won" : "Lost"} · ${settled.instrumentName}`,
-              },
-              ...txs,
-            ]);
-
-            if (!settled.isAuto) {
-              pushToast({
-                title: isWin
-                  ? `Won +$${settled.profitLoss.toFixed(2)}`
-                  : `Lost -$${settled.stake.toFixed(2)}`,
-                description: `${settled.direction} · Exit digit ${settled.exitDigit} (${settled.exitPrice})`,
-                variant: isWin ? "success" : "danger",
-              });
-            }
-
-            // Update auto-bot Martingale & Target/Stop state
-            if (settled.isAuto) {
-              autoSessionPLRef.current = Number(
-                (autoSessionPLRef.current + settled.profitLoss).toFixed(2)
-              );
-              if (isWin) {
-                autoCurrentStakeRef.current = autoBaseStakeRef.current;
-              } else {
-                const nextStake = Number(
-                  (autoCurrentStakeRef.current * Math.max(1, multiplier)).toFixed(2)
-                );
-                autoCurrentStakeRef.current = Math.min(5000, nextStake);
-              }
-
-              if (autoSessionPLRef.current >= targetProfit) {
-                setAutoBotRunning(false);
-                pushToast({
-                  title: "Target Profit Reached",
-                  description: `Auto session stopped at +$${autoSessionPLRef.current.toFixed(2)}`,
-                  variant: "success",
-                });
-              } else if (autoSessionPLRef.current <= -Math.abs(stopLoss)) {
-                setAutoBotRunning(false);
-                pushToast({
-                  title: "Stop Loss Triggered",
-                  description: `Auto session stopped at -$${Math.abs(autoSessionPLRef.current).toFixed(2)}`,
-                  variant: "danger",
-                });
-              }
-            }
-          }
+      const nextPositions = prev.map((pos) => {
+        if (pos.status !== "open" || pos.instrumentSymbol !== symbol) return pos;
+        changed = true;
+        const remaining = pos.ticksRemaining - 1;
+        if (remaining > 0) {
+          return { ...pos, ticksRemaining: remaining };
         }
 
-        return nextPositions;
+        const d = tick.lastDigit;
+        let won = false;
+        if (pos.direction === "EVEN") won = d % 2 === 0;
+        else if (pos.direction === "ODD") won = d % 2 !== 0;
+        else if (pos.direction === "MATCH") won = d === (pos.barrierDigit ?? 0);
+        else if (pos.direction === "DIFFER") won = d !== (pos.barrierDigit ?? 0);
+        else if (pos.direction === "OVER") won = d > (pos.barrierDigit ?? 4);
+        else if (pos.direction === "UNDER") won = d < (pos.barrierDigit ?? 5);
+
+        const profitLoss = won
+          ? Number((pos.payout - pos.stake).toFixed(2))
+          : -pos.stake;
+
+        const closedPos: Position = {
+          ...pos,
+          ticksRemaining: 0,
+          exitPrice: tick.formatted,
+          exitDigit: d,
+          exitTime: tick.epoch,
+          status: won ? "won" : "lost",
+          profitLoss,
+        };
+        settledBatch.push(closedPos);
+        return closedPos;
       });
+
+      if (!changed) return;
+
+      positionsRef.current = nextPositions;
+      setPositions(nextPositions);
+
+      if (settledBatch.length === 0) return;
+
+      let demoPayoutTotal = 0;
+      let realPayoutTotal = 0;
+      const newTxRecords: TransactionRecord[] = [];
+
+      for (const settled of settledBatch) {
+        const isWin = settled.status === "won";
+        if (isWin) {
+          soundEngine.playWin(soundEnabled);
+          if (settled.accountType === "demo") {
+            demoPayoutTotal += settled.payout;
+          } else {
+            realPayoutTotal += settled.payout;
+          }
+        } else {
+          soundEngine.playLoss(soundEnabled);
+        }
+
+        newTxRecords.unshift({
+          id: createUniqueId("TX"),
+          type: isWin ? "trade_payout" : "trade_stake",
+          accountType: settled.accountType,
+          amount: isWin ? settled.payout : -settled.stake,
+          balanceAfter: 0,
+          reference: settled.id,
+          status: "completed",
+          timestamp: Date.now(),
+          description: `${settled.direction} ${isWin ? "Won" : "Lost"} · ${settled.instrumentName}`,
+        });
+
+        if (!settled.isAuto) {
+          pushToast({
+            title: isWin
+              ? `Won +$${settled.profitLoss.toFixed(2)}`
+              : `Lost -$${settled.stake.toFixed(2)}`,
+            description: `${settled.direction} · Exit digit ${settled.exitDigit} (${settled.exitPrice})`,
+            variant: isWin ? "success" : "danger",
+          });
+        }
+
+        if (settled.isAuto) {
+          autoSessionPLRef.current = Number(
+            (autoSessionPLRef.current + settled.profitLoss).toFixed(2)
+          );
+          if (isWin) {
+            autoCurrentStakeRef.current = autoBaseStakeRef.current;
+          } else {
+            const nextStake = Number(
+              (autoCurrentStakeRef.current * Math.max(1, multiplier)).toFixed(2)
+            );
+            autoCurrentStakeRef.current = Math.min(5000, nextStake);
+          }
+
+          if (autoSessionPLRef.current >= targetProfit) {
+            setAutoBotRunning(false);
+            pushToast({
+              title: "Target Profit Reached",
+              description: `Auto session stopped at +$${autoSessionPLRef.current.toFixed(2)}`,
+              variant: "success",
+            });
+          } else if (autoSessionPLRef.current <= -Math.abs(stopLoss)) {
+            setAutoBotRunning(false);
+            pushToast({
+              title: "Stop Loss Triggered",
+              description: `Auto session stopped at -$${Math.abs(autoSessionPLRef.current).toFixed(2)}`,
+              variant: "danger",
+            });
+          }
+        }
+      }
+
+      if (demoPayoutTotal > 0) {
+        const nextDemo = Number((demoBalanceRef.current + demoPayoutTotal).toFixed(2));
+        demoBalanceRef.current = nextDemo;
+        setDemoBalance(nextDemo);
+      }
+      if (realPayoutTotal > 0) {
+        const nextReal = Number((realBalanceRef.current + realPayoutTotal).toFixed(2));
+        realBalanceRef.current = nextReal;
+        setRealBalance(nextReal);
+      }
+      if (newTxRecords.length > 0) {
+        setTransactions((txs) => [...newTxRecords, ...txs]);
+      }
     },
     [soundEnabled, pushToast, multiplier, targetProfit, stopLoss]
   );
@@ -774,15 +802,19 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (!currentTick) return false;
 
       if (accountType === "demo") {
-        setDemoBalance((b) => Number((b - effectiveStake).toFixed(2)));
+        const nextDemo = Number((demoBalanceRef.current - effectiveStake).toFixed(2));
+        demoBalanceRef.current = nextDemo;
+        setDemoBalance(nextDemo);
       } else {
-        setRealBalance((b) => Number((b - effectiveStake).toFixed(2)));
+        const nextReal = Number((realBalanceRef.current - effectiveStake).toFixed(2));
+        realBalanceRef.current = nextReal;
+        setRealBalance(nextReal);
       }
 
       soundEngine.playOrder(soundEnabled);
 
       const newPos: Position = {
-        id: `POS-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`,
+        id: createUniqueId("POS"),
         instrumentSymbol: selectedInstrument.symbol,
         instrumentName: selectedInstrument.name,
         category: contractCategory,
@@ -805,7 +837,9 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isAuto,
       };
 
-      setPositions((prev) => [newPos, ...prev]);
+      const nextPositions = [newPos, ...positionsRef.current];
+      positionsRef.current = nextPositions;
+      setPositions(nextPositions);
       return true;
     },
     [
@@ -948,10 +982,11 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [pushToast]);
 
   const resetDemoBalance = useCallback(() => {
+    demoBalanceRef.current = 10000;
     setDemoBalance(10000);
     setTransactions((prev) => [
       {
-        id: `TX-${Date.now().toString().slice(-6)}`,
+        id: createUniqueId("TX"),
         type: "demo_reset",
         accountType: "demo",
         amount: 10000,
@@ -973,51 +1008,41 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const depositFunds = useCallback(
     (amount: number, method: string, targetAccount: AccountType) => {
+      const nextBalance =
+        targetAccount === "demo"
+          ? Number((demoBalanceRef.current + amount).toFixed(2))
+          : Number((realBalanceRef.current + amount).toFixed(2));
+
       if (targetAccount === "demo") {
-        setDemoBalance((b) => {
-          const next = Number((b + amount).toFixed(2));
-          setTransactions((prev) => [
-            {
-              id: `DEP-${Date.now().toString().slice(-6)}`,
-              type: "deposit",
-              accountType: "demo",
-              amount,
-              balanceAfter: next,
-              method,
-              reference: `PAY-${Math.floor(100000 + Math.random() * 900000)}`,
-              status: "completed",
-              timestamp: Date.now(),
-              description: `Demo Top-Up via ${method}`,
-            },
-            ...prev,
-          ]);
-          return next;
-        });
+        demoBalanceRef.current = nextBalance;
+        setDemoBalance(nextBalance);
       } else {
-        setRealBalance((b) => {
-          const next = Number((b + amount).toFixed(2));
-          setTransactions((prev) => [
-            {
-              id: `DEP-${Date.now().toString().slice(-6)}`,
-              type: "deposit",
-              accountType: "real",
-              amount,
-              balanceAfter: next,
-              method,
-              reference: `PAY-${Math.floor(100000 + Math.random() * 900000)}`,
-              status: "completed",
-              timestamp: Date.now(),
-              description: `Deposit via ${method}`,
-            },
-            ...prev,
-          ]);
-          return next;
-        });
+        realBalanceRef.current = nextBalance;
+        setRealBalance(nextBalance);
       }
+
+      setTransactions((prev) => [
+        {
+          id: createUniqueId("DEP"),
+          type: "deposit",
+          accountType: targetAccount,
+          amount,
+          balanceAfter: nextBalance,
+          method,
+          reference: `PAY-${Math.floor(100000 + Math.random() * 900000)}`,
+          status: "completed",
+          timestamp: Date.now(),
+          description:
+            targetAccount === "demo"
+              ? `Demo Top-Up via ${method}`
+              : `Deposit via ${method}`,
+        },
+        ...prev,
+      ]);
 
       setNotifications((prev) => [
         {
-          id: `NTF-${Date.now()}`,
+          id: createUniqueId("NTF"),
           title: "Deposit Confirmed",
           message: `$${amount.toFixed(2)} USD credited to your ${targetAccount.toUpperCase()} wallet via ${method}.`,
           type: "success",
@@ -1041,17 +1066,18 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (amount <= 0) {
         return { ok: false, error: "Enter a valid withdrawal amount." };
       }
-      if (amount > realBalance) {
+      if (amount > realBalanceRef.current) {
         return {
           ok: false,
-          error: `Insufficient Real account balance ($${realBalance.toFixed(2)} available).`,
+          error: `Insufficient Real account balance ($${realBalanceRef.current.toFixed(2)} available).`,
         };
       }
-      const next = Number((realBalance - amount).toFixed(2));
+      const next = Number((realBalanceRef.current - amount).toFixed(2));
+      realBalanceRef.current = next;
       setRealBalance(next);
       setTransactions((prev) => [
         {
-          id: `WDR-${Date.now().toString().slice(-6)}`,
+          id: createUniqueId("WDR"),
           type: "withdrawal",
           accountType: "real",
           amount: -amount,
@@ -1071,7 +1097,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       return { ok: true };
     },
-    [realBalance, pushToast]
+    [pushToast]
   );
 
   const toggleTheme = useCallback(() => {
@@ -1119,7 +1145,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const clean = text.trim();
     if (!clean) return;
     const userMsg: ChatMessage = {
-      id: `MSG-${Date.now()}`,
+      id: createUniqueId("MSG"),
       sender: "user",
       author: user.name,
       text: clean,
@@ -1133,10 +1159,10 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         "Thank you for contacting PalOption Support. A specialist has reviewed your request and updated your ticket.";
       if (lower.includes("deposit") || lower.includes("fund")) {
         reply =
-          "Instant deposits are supported via Visa/Mastercard, USDT, BTC, and Mobile Money with 0% platform fees. Visit the Deposit page to fund your Real wallet.";
+          "Instant deposits are supported via M-Pesa, USDT (TRC20/ERC20), and Visa/Mastercard with 0% platform fees. Visit the Deposit page to fund your Real wallet.";
       } else if (lower.includes("withdraw") || lower.includes("payout")) {
         reply =
-          "Withdrawals are processed within 15 minutes for verified accounts. Ensure your Real account balance covers the requested amount.";
+          "Withdrawals are processed within 15 minutes via M-Pesa or USDT (TRC20) for verified accounts. Ensure your Real account balance covers the requested amount.";
       } else if (lower.includes("auto") || lower.includes("bot") || lower.includes("multiplier")) {
         reply =
           "In AUTO mode, set your Target Profit, Stop Loss, and Martingale Multiplier before clicking your preferred contract direction to run an automated sequence.";
@@ -1144,7 +1170,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setChatMessages((prev) => [
         ...prev,
         {
-          id: `MSG-${Date.now() + 1}`,
+          id: createUniqueId("MSG"),
           sender: "support",
           author: "PalOption Desk",
           text: reply,
