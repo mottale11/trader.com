@@ -42,6 +42,8 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ onRequestLogout }) =
     toggleTheme,
     language,
     setLanguage,
+    chatOpen,
+    setChatOpen,
     t,
   } = useTrading();
 
@@ -147,6 +149,19 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ onRequestLogout }) =
           <div className="py-2">
             <button
               type="button"
+              onClick={() => navigate("landing")}
+              className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${
+                activePage === "landing"
+                  ? "bg-[var(--gold-tint)] text-[var(--gold-primary)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60"
+              }`}
+            >
+              <PalOptionLogo size={24} />
+              <span className="text-[14px] font-medium">Overview</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => navigate("trade")}
               className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${
                 activePage === "trade"
@@ -155,7 +170,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ onRequestLogout }) =
               }`}
             >
               <PalOptionLogo size={24} />
-              <span className="text-[14px] font-medium">PalOption</span>
+              <span className="text-[14px] font-medium">PalOption Terminal</span>
             </button>
 
             <button
@@ -340,9 +355,12 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ onRequestLogout }) =
 
             <button
               type="button"
-              onClick={() => navigate("chat")}
+              onClick={() => {
+                setDrawerOpen(false);
+                setChatOpen(true);
+              }}
               className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${
-                activePage === "chat"
+                chatOpen
                   ? "bg-[var(--gold-tint)] text-[var(--gold-primary)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60"
               }`}

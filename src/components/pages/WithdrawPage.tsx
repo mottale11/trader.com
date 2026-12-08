@@ -2,20 +2,15 @@ import React, { useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
-  Building2,
   CheckCircle2,
-  CreditCard,
   ShieldCheck,
-  Smartphone,
-  Wallet,
 } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
+import { MpesaLogo, UsdtLogo } from "../ui/PaymentLogos";
 
 const WITHDRAW_METHODS = [
-  { id: "USDT (TRC20)", label: "USDT (TRC20)", eta: "5 – 15 mins", icon: <Wallet className="w-4 h-4" /> },
-  { id: "Visa Direct", label: "Visa Direct Card", eta: "Instant – 2 hrs", icon: <CreditCard className="w-4 h-4" /> },
-  { id: "Mobile Money", label: "Mobile Money", eta: "Instant", icon: <Smartphone className="w-4 h-4" /> },
-  { id: "Bank Wire", label: "Bank Wire Transfer", eta: "1 – 2 business days", icon: <Building2 className="w-4 h-4" /> },
+  { id: "M-Pesa", label: "M-Pesa / Mobile Money", eta: "Instant", icon: <MpesaLogo className="w-10 h-10" /> },
+  { id: "USDT (TRC20)", label: "USDT (TRC20)", eta: "5 – 15 mins", icon: <UsdtLogo className="w-10 h-10" /> },
 ];
 
 export const WithdrawPage: React.FC = () => {
@@ -28,25 +23,48 @@ export const WithdrawPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const isMpesa = method === "M-Pesa";
+
+  const isValidMpesaPhone = (raw: string) => {
+    const cleaned = raw.replace(/[\s\-()]/g, "");
+    return /^(?:\+?254|0)?(?:7|1)\d{8}$/.test(cleaned);
+  };
+
+  const isValidTrc20Address = (raw: string) => {
+    return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(raw.trim());
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSuccessMsg(null);
 
-    if (!destination.trim()) {
-      setError("Please enter a destination wallet address or account number.");
-      return;
+    const trimmedDest = destination.trim();
+    if (isMpesa) {
+      if (!trimmedDest || !isValidMpesaPhone(trimmedDest)) {
+        setError(
+          "Please enter a valid M-Pesa phone number (e.g. 0712345678 or +254712345678)."
+        );
+        return;
+      }
+    } else {
+      if (!trimmedDest || !isValidTrc20Address(trimmedDest)) {
+        setError(
+          "Please enter a valid USDT TRC20 wallet address (starts with T, 34 characters)."
+        );
+        return;
+      }
     }
 
     const num = Number(amount);
-    const res = withdrawFunds(num, method, destination.trim());
+    const res = withdrawFunds(num, method, trimmedDest);
     if (!res.ok) {
       setError(res.error ?? "Withdrawal failed.");
       return;
     }
 
     setSuccessMsg(
-      `Withdrawal of $${num.toFixed(2)} USD via ${method} has been queued for processing.`
+      `Withdrawal of $${num.toFixed(2)} USD via ${method} (${trimmedDest}) has been queued for processing.`
     );
     setDestination("");
   };
@@ -86,6 +104,7 @@ export const WithdrawPage: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <form
             onSubmit={handleSubmit}
+            noValidate
             className="lg:col-span-2 p-4 sm:p-5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-4"
           >
             <div>
@@ -99,7 +118,12 @@ export const WithdrawPage: React.FC = () => {
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => setMethod(m.id)}
+                      onClick={() => {
+                        setMethod(m.id);
+                        setDestination("");
+                        setError(null);
+                        setSuccessMsg(null);
+                      }}
                       className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-colors ${
                         active
                           ? "bg-[var(--gold-tint)] border-[var(--gold-primary)]"
@@ -107,10 +131,10 @@ export const WithdrawPage: React.FC = () => {
                       }`}
                     >
                       <div
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                        className={`w-10 h-10 rounded-lg overflow-hidden flex items-center justify-center shrink-0 border ${
                           active
-                            ? "bg-[var(--gold-primary)] text-[#111318]"
-                            : "bg-[var(--bg-elevated)] text-[var(--gold-primary)]"
+                            ? "border-[var(--gold-primary)]"
+                            : "border-[var(--border-subtle)]"
                         }`}
                       >
                         {m.icon}
@@ -157,15 +181,36 @@ export const WithdrawPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5">
-                  Destination Address / Account
+                <label
+                  htmlFor="withdraw-destination-input"
+                  className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5"
+                >
+                  {isMpesa ? (
+                    <>
+                      M-Pesa Phone Number <span className="text-[var(--danger)]">*</span>
+                    </>
+                  ) : (
+                    <>
+                      USDT TRC20 Wallet Address{" "}
+                      <span className="text-[var(--danger)]">*</span>
+                    </>
+                  )}
                 </label>
                 <input
-                  type="text"
+                  id="withdraw-destination-input"
+                  type={isMpesa ? "tel" : "text"}
+                  required
                   value={destination}
-                  onChange={(e) => setDestination(e.target.value)}
-                  placeholder="Enter wallet address or IBAN"
-                  className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-main)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--gold-primary)]"
+                  onChange={(e) => {
+                    setDestination(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder={
+                    isMpesa
+                      ? "0712 345 678 or +254712345678"
+                      : "T... (34-character TRC20 address)"
+                  }
+                  className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-main)] font-mono-num text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--gold-primary)]"
                 />
               </div>
             </div>

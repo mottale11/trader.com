@@ -331,59 +331,103 @@ export const MobileTradingView: React.FC = () => {
         )}
 
         {/* Dual Side-by-Side Execution Buttons */}
-        <div className="grid grid-cols-2 gap-2 pt-0.5">
-          <button
-            type="button"
-            disabled={!leftQuote.valid}
-            onClick={() => handleAction(leftDir)}
-            className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--success)] hover:bg-[var(--success-hover)] disabled:opacity-40 text-[#111318] transition-colors min-h-[54px]"
-          >
-            <div className="text-left">
-              <div className="text-[14px] font-bold leading-tight">
-                {contractCategory === "even_odd"
-                  ? "Even"
-                  : contractCategory === "match_differ"
-                  ? `Match ${barrierDigit}`
-                  : `Over ${barrierDigit}`}
-              </div>
-              <div className="font-mono-num text-[11px] font-semibold opacity-85">
-                {leftQuote.returnPct.toFixed(1)}%
-              </div>
-            </div>
-            <div className="text-right font-mono-num">
-              <div className="text-[13px] font-bold">
-                ${leftQuote.payout.toFixed(2)}
-              </div>
-              <div className="text-[10px] font-semibold opacity-80">Payout</div>
-            </div>
-          </button>
+        {(() => {
+          const isLeftStopping =
+            tradingMode === "AUTO" && autoBotRunning && autoDirection === leftDir;
+          const isRightStopping =
+            tradingMode === "AUTO" && autoBotRunning && autoDirection === rightDir;
+          return (
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={!isLeftStopping && !leftQuote.valid}
+                onClick={() => handleAction(leftDir)}
+                className={`flex items-center justify-between px-3 py-2.5 rounded-xl disabled:opacity-40 transition-colors min-h-[54px] ${
+                  isLeftStopping
+                    ? "bg-[var(--danger)] hover:bg-[var(--danger-hover)] text-white"
+                    : "bg-[var(--success)] hover:bg-[var(--success-hover)] text-[#111318]"
+                }`}
+              >
+                <div className="text-left">
+                  <div className="inline-flex items-center gap-1.5 text-[14px] font-bold leading-tight">
+                    {isLeftStopping && <Square className="w-3.5 h-3.5 fill-current shrink-0" />}
+                    <span>
+                      {isLeftStopping
+                        ? "Stop Auto"
+                        : contractCategory === "even_odd"
+                        ? "Even"
+                        : contractCategory === "match_differ"
+                        ? `Match ${barrierDigit}`
+                        : `Over ${barrierDigit}`}
+                    </span>
+                  </div>
+                  <div className="font-mono-num text-[11px] font-semibold opacity-85">
+                    {isLeftStopping ? "Tap to stop" : `${leftQuote.returnPct.toFixed(1)}%`}
+                  </div>
+                </div>
+                <div className="text-right font-mono-num">
+                  {isLeftStopping ? (
+                    <>
+                      <div className="text-[11px] font-bold uppercase tracking-wider">
+                        Running
+                      </div>
+                      <div className="text-[10px] font-semibold opacity-85">{leftDir}</div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-[13px] font-bold">
+                        ${leftQuote.payout.toFixed(2)}
+                      </div>
+                      <div className="text-[10px] font-semibold opacity-80">Payout</div>
+                    </>
+                  )}
+                </div>
+              </button>
 
-          <button
-            type="button"
-            disabled={!rightQuote.valid}
-            onClick={() => handleAction(rightDir)}
-            className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--danger)] hover:bg-[var(--danger-hover)] disabled:opacity-40 text-white transition-colors min-h-[54px]"
-          >
-            <div className="text-left">
-              <div className="text-[14px] font-bold leading-tight">
-                {contractCategory === "even_odd"
-                  ? "Odd"
-                  : contractCategory === "match_differ"
-                  ? `Differ ${barrierDigit}`
-                  : `Under ${barrierDigit}`}
-              </div>
-              <div className="font-mono-num text-[11px] font-semibold opacity-90">
-                {rightQuote.returnPct.toFixed(1)}%
-              </div>
+              <button
+                type="button"
+                disabled={!isRightStopping && !rightQuote.valid}
+                onClick={() => handleAction(rightDir)}
+                className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--danger)] hover:bg-[var(--danger-hover)] disabled:opacity-40 text-white transition-colors min-h-[54px]"
+              >
+                <div className="text-left">
+                  <div className="inline-flex items-center gap-1.5 text-[14px] font-bold leading-tight">
+                    {isRightStopping && <Square className="w-3.5 h-3.5 fill-current shrink-0" />}
+                    <span>
+                      {isRightStopping
+                        ? "Stop Auto"
+                        : contractCategory === "even_odd"
+                        ? "Odd"
+                        : contractCategory === "match_differ"
+                        ? `Differ ${barrierDigit}`
+                        : `Under ${barrierDigit}`}
+                    </span>
+                  </div>
+                  <div className="font-mono-num text-[11px] font-semibold opacity-90">
+                    {isRightStopping ? "Tap to stop" : `${rightQuote.returnPct.toFixed(1)}%`}
+                  </div>
+                </div>
+                <div className="text-right font-mono-num">
+                  {isRightStopping ? (
+                    <>
+                      <div className="text-[11px] font-bold uppercase tracking-wider">
+                        Running
+                      </div>
+                      <div className="text-[10px] font-semibold opacity-85">{rightDir}</div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-[13px] font-bold">
+                        ${rightQuote.payout.toFixed(2)}
+                      </div>
+                      <div className="text-[10px] font-semibold opacity-85">Payout</div>
+                    </>
+                  )}
+                </div>
+              </button>
             </div>
-            <div className="text-right font-mono-num">
-              <div className="text-[13px] font-bold">
-                ${rightQuote.payout.toFixed(2)}
-              </div>
-              <div className="text-[10px] font-semibold opacity-85">Payout</div>
-            </div>
-          </button>
-        </div>
+          );
+        })()}
       </div>
     </div>
   );

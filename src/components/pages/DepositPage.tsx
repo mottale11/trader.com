@@ -1,24 +1,29 @@
 import React, { useState } from "react";
 import {
   ArrowLeft,
-  Bitcoin,
-  Building2,
   CheckCircle2,
-  CreditCard,
-  Smartphone,
-  Wallet,
+  Lock,
 } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
 import { AccountType } from "../../types/trading";
+import { MpesaLogo, UsdtLogo, VisaLogo } from "../ui/PaymentLogos";
 
 const METHODS = [
+  {
+    id: "M-Pesa",
+    label: "M-Pesa / Mobile Money",
+    timing: "Instant STK push",
+    limits: "$5 – $2,500",
+    fee: "0% Fee",
+    icon: <MpesaLogo className="w-10 h-10" />,
+  },
   {
     id: "USDT (TRC20)",
     label: "USDT (TRC20 / ERC20)",
     timing: "Instant · 1 confirmation",
     limits: "$10 – $50,000",
     fee: "0% Fee",
-    icon: <Wallet className="w-5 h-5" />,
+    icon: <UsdtLogo className="w-10 h-10" />,
   },
   {
     id: "Visa / Mastercard",
@@ -26,31 +31,7 @@ const METHODS = [
     timing: "Instant processing",
     limits: "$10 – $10,000",
     fee: "0% Fee",
-    icon: <CreditCard className="w-5 h-5" />,
-  },
-  {
-    id: "Mobile Money",
-    label: "M-Pesa / Mobile Money",
-    timing: "Instant STK push",
-    limits: "$5 – $2,500",
-    fee: "0% Fee",
-    icon: <Smartphone className="w-5 h-5" />,
-  },
-  {
-    id: "Bitcoin",
-    label: "Bitcoin (BTC)",
-    timing: "10 – 20 mins",
-    limits: "$20 – $100,000",
-    fee: "Network fee only",
-    icon: <Bitcoin className="w-5 h-5" />,
-  },
-  {
-    id: "Bank Wire",
-    label: "SEPA / SWIFT Wire",
-    timing: "1 – 2 business days",
-    limits: "$100 – $250,000",
-    fee: "0% Fee",
-    icon: <Building2 className="w-5 h-5" />,
+    icon: <VisaLogo className="w-10 h-10" />,
   },
 ];
 
@@ -69,21 +50,87 @@ export const DepositPage: React.FC = () => {
   const [selectedMethod, setSelectedMethod] = useState(METHODS[0].id);
   const [amount, setAmount] = useState<number>(100);
   const [referenceNote, setReferenceNote] = useState("");
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+
+  const [cardName, setCardName] = useState("");
+  const [cardNumber, setCardNumber] = useState("");
+  const [cardExpiry, setCardExpiry] = useState("");
+  const [cardCvv, setCardCvv] = useState("");
+  const [cardError, setCardError] = useState<string | null>(null);
+
   const [receipt, setReceipt] = useState<{
     amount: number;
     method: string;
     account: AccountType;
+    phone?: string;
+    cardLast4?: string;
     time: string;
   } | null>(null);
+
+  const isMpesa = selectedMethod === "M-Pesa";
+  const isCard = selectedMethod === "Visa / Mastercard";
+
+  const isValidMpesaPhone = (raw: string) => {
+    const cleaned = raw.replace(/[\s\-()]/g, "");
+    return /^(?:\+?254|0)?(?:7|1)\d{8}$/.test(cleaned);
+  };
+
+  const formatCardNumber = (val: string) => {
+    const digits = val.replace(/\D/g, "").slice(0, 16);
+    return digits.replace(/(\d{4})(?=\d)/g, "$1 ");
+  };
+
+  const formatCardExpiry = (val: string) => {
+    const digits = val.replace(/\D/g, "").slice(0, 4);
+    if (digits.length >= 3) {
+      return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+    }
+    return digits;
+  };
 
   const handleDeposit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!Number.isFinite(amount) || amount < 5) return;
+
+    const trimmedRef = referenceNote.trim();
+    if (isMpesa) {
+      if (!trimmedRef || !isValidMpesaPhone(trimmedRef)) {
+        setPhoneError(
+          "Enter a valid M-Pesa phone number (e.g. 0712345678 or +254712345678) to send the M-Pesa prompt."
+        );
+        return;
+      }
+    }
+
+    const cleanCardDigits = cardNumber.replace(/\s/g, "");
+    if (isCard) {
+      if (!cardName.trim()) {
+        setCardError("Enter the cardholder name as shown on your card.");
+        return;
+      }
+      if (cleanCardDigits.length < 13 || cleanCardDigits.length > 16) {
+        setCardError("Enter a valid 13 to 16-digit Visa or Mastercard number.");
+        return;
+      }
+      if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(cardExpiry.trim())) {
+        setCardError("Enter a valid expiry date in MM/YY format.");
+        return;
+      }
+      if (!/^\d{3,4}$/.test(cardCvv.trim())) {
+        setCardError("Enter a valid 3 or 4-digit CVV security code.");
+        return;
+      }
+    }
+
+    setPhoneError(null);
+    setCardError(null);
     depositFunds(amount, selectedMethod, targetAccount);
     setReceipt({
       amount,
       method: selectedMethod,
       account: targetAccount,
+      phone: isMpesa ? trimmedRef : undefined,
+      cardLast4: isCard ? cleanCardDigits.slice(-4) : undefined,
       time: new Date().toLocaleTimeString(),
     });
   };
@@ -151,7 +198,11 @@ export const DepositPage: React.FC = () => {
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => setSelectedMethod(m.id)}
+                      onClick={() => {
+                        setSelectedMethod(m.id);
+                        setPhoneError(null);
+                        setCardError(null);
+                      }}
                       className={`flex items-start gap-3 p-3.5 rounded-xl border text-left transition-colors ${
                         active
                           ? "bg-[var(--gold-tint)] border-[var(--gold-primary)]"
@@ -159,10 +210,10 @@ export const DepositPage: React.FC = () => {
                       }`}
                     >
                       <div
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                        className={`w-10 h-10 rounded-lg overflow-hidden flex items-center justify-center shrink-0 border ${
                           active
-                            ? "bg-[var(--gold-primary)] text-[#111318]"
-                            : "bg-[var(--bg-elevated)] text-[var(--gold-primary)]"
+                            ? "border-[var(--gold-primary)]"
+                            : "border-[var(--border-subtle)]"
                         }`}
                       >
                         {m.icon}
@@ -187,6 +238,7 @@ export const DepositPage: React.FC = () => {
             {/* Deposit Form */}
             <form
               onSubmit={handleDeposit}
+              noValidate
               className="p-4 sm:p-5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-4"
             >
               <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
@@ -231,30 +283,172 @@ export const DepositPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5">
-                    Account / Phone / Wallet Reference (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={referenceNote}
-                    onChange={(e) => setReferenceNote(e.target.value)}
-                    placeholder={
-                      selectedMethod.includes("Mobile")
-                        ? "+44 7700 900412"
-                        : "Optional reference"
-                    }
-                    className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-main)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--gold-primary)]"
-                  />
-                </div>
+                {!isCard && (
+                  <div>
+                    <label
+                      htmlFor="deposit-reference-input"
+                      className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5"
+                    >
+                      {isMpesa ? (
+                        <>
+                          M-Pesa Phone Number{" "}
+                          <span className="text-[var(--danger)]">*</span>
+                        </>
+                      ) : (
+                        "USDT Wallet / TX Reference (Optional)"
+                      )}
+                    </label>
+                    <input
+                      id="deposit-reference-input"
+                      type={isMpesa ? "tel" : "text"}
+                      required={isMpesa}
+                      value={referenceNote}
+                      onChange={(e) => {
+                        setReferenceNote(e.target.value);
+                        if (phoneError) setPhoneError(null);
+                      }}
+                      placeholder={
+                        isMpesa ? "0712 345 678 or +254712345678" : "Optional TRC20 / ERC20 reference"
+                      }
+                      className={`w-full h-11 px-3.5 rounded-xl bg-[var(--bg-input)] border text-[13px] font-mono-num text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none ${
+                        phoneError
+                          ? "border-[var(--danger)] focus:border-[var(--danger)]"
+                          : "border-[var(--border-main)] focus:border-[var(--gold-primary)]"
+                      }`}
+                    />
+                    {isMpesa && !phoneError && (
+                      <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                        Required to send the M-Pesa STK push prompt to your phone.
+                      </p>
+                    )}
+                    {phoneError && (
+                      <p className="mt-1 text-[11px] font-medium text-[var(--danger)]">
+                        {phoneError}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
+
+              {isCard && (
+                <div className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-main)] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                      Card Details (Visa / Mastercard)
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                      <Lock className="w-3 h-3 text-[var(--gold-primary)]" />
+                      <span>Encrypted card checkout</span>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="card-holder-name"
+                        className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5"
+                      >
+                        Cardholder Name <span className="text-[var(--danger)]">*</span>
+                      </label>
+                      <input
+                        id="card-holder-name"
+                        type="text"
+                        autoComplete="cc-name"
+                        value={cardName}
+                        onChange={(e) => {
+                          setCardName(e.target.value);
+                          if (cardError) setCardError(null);
+                        }}
+                        placeholder="Full name on card"
+                        className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--gold-primary)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="card-number-input"
+                        className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5"
+                      >
+                        Card Number <span className="text-[var(--danger)]">*</span>
+                      </label>
+                      <input
+                        id="card-number-input"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="cc-number"
+                        value={cardNumber}
+                        onChange={(e) => {
+                          setCardNumber(formatCardNumber(e.target.value));
+                          if (cardError) setCardError(null);
+                        }}
+                        placeholder="4532 0000 0000 0000"
+                        className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] font-mono-num text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--gold-primary)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="card-expiry-input"
+                        className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5"
+                      >
+                        Expiry Date (MM/YY) <span className="text-[var(--danger)]">*</span>
+                      </label>
+                      <input
+                        id="card-expiry-input"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="cc-exp"
+                        maxLength={5}
+                        value={cardExpiry}
+                        onChange={(e) => {
+                          setCardExpiry(formatCardExpiry(e.target.value));
+                          if (cardError) setCardError(null);
+                        }}
+                        placeholder="MM/YY"
+                        className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] font-mono-num text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--gold-primary)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="card-cvv-input"
+                        className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1.5"
+                      >
+                        CVV / Security Code <span className="text-[var(--danger)]">*</span>
+                      </label>
+                      <input
+                        id="card-cvv-input"
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="cc-csc"
+                        maxLength={4}
+                        value={cardCvv}
+                        onChange={(e) => {
+                          setCardCvv(e.target.value.replace(/\D/g, "").slice(0, 4));
+                          if (cardError) setCardError(null);
+                        }}
+                        placeholder="123"
+                        className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] font-mono-num text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--gold-primary)]"
+                      />
+                    </div>
+                  </div>
+
+                  {cardError && (
+                    <p className="text-[11px] font-medium text-[var(--danger)]">
+                      {cardError}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <button
                 type="submit"
                 disabled={!Number.isFinite(amount) || amount < 5}
                 className="w-full h-11 rounded-xl bg-[var(--gold-primary)] hover:bg-[var(--gold-hover)] active:bg-[var(--gold-pressed)] disabled:opacity-40 text-[#111318] text-[14px] font-bold transition-colors"
               >
-                Confirm Deposit · ${Number.isFinite(amount) ? amount.toFixed(2) : "0.00"} USD
+                {isMpesa
+                  ? `Send M-Pesa Prompt · $${Number.isFinite(amount) ? amount.toFixed(2) : "0.00"} USD`
+                  : `Confirm Deposit · $${Number.isFinite(amount) ? amount.toFixed(2) : "0.00"} USD`}
               </button>
             </form>
           </div>
@@ -265,13 +459,18 @@ export const DepositPage: React.FC = () => {
               <div className="p-4 rounded-xl bg-[var(--success-bg)] border border-[var(--success-border)] space-y-2">
                 <div className="flex items-center gap-2 text-[var(--success)] font-semibold text-[14px]">
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Deposit Credited</span>
+                  <span>
+                    {receipt.phone ? "M-Pesa Prompt Sent & Credited" : "Deposit Credited"}
+                  </span>
                 </div>
                 <div className="font-mono-num text-[22px] font-bold text-[var(--text-primary)]">
                   +${receipt.amount.toFixed(2)} USD
                 </div>
                 <div className="text-[12px] text-[var(--text-secondary)]">
-                  {receipt.method} · {receipt.account.toUpperCase()} wallet · {receipt.time}
+                  {receipt.method}
+                  {receipt.phone ? ` (${receipt.phone})` : ""}
+                  {receipt.cardLast4 ? ` (•••• ${receipt.cardLast4})` : ""} ·{" "}
+                  {receipt.account.toUpperCase()} wallet · {receipt.time}
                 </div>
               </div>
             )}

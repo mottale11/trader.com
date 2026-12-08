@@ -298,7 +298,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
 
       // Grid Horizontal Lines + Y-Axis Prices
       const hLines = 5;
-      ctx.font = `500 ${mobile ? 10 : 11}px "JetBrains Mono", monospace`;
+      ctx.font = `500 ${mobile ? 10 : 11}px "Plus Jakarta Sans", sans-serif`;
       ctx.textBaseline = "middle";
       ctx.textAlign = "left";
 
@@ -491,7 +491,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
         ctx.setLineDash([]);
 
         ctx.fillStyle = d.type === "alert" ? warningColor : infoColor;
-        ctx.font = '600 10px "JetBrains Mono", monospace';
+        ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = "left";
         ctx.textBaseline = "bottom";
         ctx.fillText(
@@ -543,7 +543,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       ctx.stroke();
 
       ctx.fillStyle = textPrimary;
-      ctx.font = '600 11px "JetBrains Mono", monospace';
+      ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(priceStr, width - rightAxisW + 2 + badgeW / 2, badgeY + badgeH / 2);

@@ -1,6 +1,7 @@
 export type ThemeMode = "dark" | "light";
 
 export type AppPage =
+  | "landing"
   | "trade"
   | "hub"
   | "deposit"

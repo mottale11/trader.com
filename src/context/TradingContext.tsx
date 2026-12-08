@@ -45,6 +45,8 @@ interface TradingContextValue {
   setMobileTab: (tab: "trade" | "ai" | "positions") => void;
   drawerOpen: boolean;
   setDrawerOpen: (open: boolean) => void;
+  chatOpen: boolean;
+  setChatOpen: (open: boolean) => void;
   theme: ThemeMode;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
@@ -352,9 +354,10 @@ function loadSaved<T>(key: string, fallback: T): T {
 }
 
 export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [activePage, setActivePage] = useState<AppPage>("trade");
+  const [activePage, setActivePage] = useState<AppPage>("landing");
   const [mobileTab, setMobileTab] = useState<"trade" | "ai" | "positions">("trade");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
 
   const [theme, setThemeState] = useState<ThemeMode>(() =>
     loadSaved<ThemeMode>("paloption_theme", "dark")
@@ -1171,6 +1174,8 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setMobileTab,
     drawerOpen,
     setDrawerOpen,
+    chatOpen,
+    setChatOpen,
     theme,
     toggleTheme,
     setTheme,

@@ -8,9 +8,11 @@ import {
   History,
   Home,
   LayoutGrid,
+  LogOut,
   MessageSquare,
   Moon,
   RefreshCw,
+  Settings,
   Sparkles,
   Sun,
   User,
@@ -27,7 +29,11 @@ const PLATFORM_MODES: { id: PlatformMode; tag: string; desc: string }[] = [
   { id: "SmartTrader", tag: "ST", desc: "Classic contract workbench" },
 ];
 
-export const Header: React.FC = () => {
+interface HeaderProps {
+  onRequestLogout?: () => void;
+}
+
+export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
   const {
     activePage,
     setActivePage,
@@ -47,16 +53,21 @@ export const Header: React.FC = () => {
     unreadCount,
     markAllNotificationsRead,
     user,
+    chatOpen,
+    setChatOpen,
+    logout,
     t,
   } = useTrading();
 
   const [platformMenuOpen, setPlatformMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
   const platformRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -68,6 +79,9 @@ export const Header: React.FC = () => {
       }
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setNotifMenuOpen(false);
+      }
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", onDocClick);
@@ -100,12 +114,20 @@ export const Header: React.FC = () => {
 
         <nav className="flex items-center gap-0.5 lg:gap-1" aria-label="Primary navigation">
           {navItems.map((item) => {
-            const isActive = activePage === item.page;
+            const isChat = item.page === "chat";
+            const isActive = isChat ? chatOpen : activePage === item.page;
             return (
               <button
                 key={item.page}
                 type="button"
-                onClick={() => setActivePage(item.page)}
+                aria-expanded={isChat ? chatOpen : undefined}
+                onClick={() => {
+                  if (isChat) {
+                    setChatOpen(!chatOpen);
+                  } else {
+                    setActivePage(item.page);
+                  }
+                }}
                 className={`inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-2 rounded-lg text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--gold-primary)] ${
                   isActive
                     ? "text-[var(--gold-primary)] bg-[var(--gold-tint)]"
@@ -412,20 +434,93 @@ export const Header: React.FC = () => {
           )}
         </div>
 
-        {/* Profile / Settings */}
-        <button
-          type="button"
-          onClick={() => setActivePage("settings")}
-          aria-label="Profile and Account Settings"
-          title={`${user.name} · Account Settings`}
-          className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors ${
-            activePage === "settings"
-              ? "bg-[var(--gold-tint)] border-[var(--gold-primary)] text-[var(--gold-primary)]"
-              : "border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
-          }`}
-        >
-          <User className="w-4 h-4" />
-        </button>
+        {/* Profile / Account Settings / Logout Pop-up Menu */}
+        <div className="relative" ref={profileRef}>
+          <button
+            type="button"
+            onClick={() => setProfileMenuOpen((v) => !v)}
+            aria-label="Profile and Account Menu"
+            aria-expanded={profileMenuOpen}
+            aria-haspopup="menu"
+            title={`${user.name} · Account Menu`}
+            className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors ${
+              profileMenuOpen || activePage === "settings"
+                ? "bg-[var(--gold-tint)] border-[var(--gold-primary)] text-[var(--gold-primary)]"
+                : "border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+            }`}
+          >
+            <User className="w-4 h-4" />
+          </button>
+
+          {profileMenuOpen && (
+            <div
+              role="menu"
+              className="absolute right-0 mt-2 w-64 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] shadow-xl p-1.5 z-50"
+            >
+              {/* User Identity Summary */}
+              <div className="flex items-center gap-2.5 px-2.5 py-2.5">
+                <div className="w-9 h-9 rounded-full bg-[var(--gold-primary)] text-[#111318] font-bold text-[14px] flex items-center justify-center shrink-0">
+                  {user.name.slice(0, 1).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                    {user.name}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] truncate">
+                    {user.maskedEmail} · {user.kycStatus}
+                  </div>
+                </div>
+              </div>
+
+              <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setActivePage("settings");
+                  setProfileMenuOpen(false);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors text-left"
+              >
+                <User className="w-4 h-4 text-[var(--gold-primary)] shrink-0" />
+                <span>Profile</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setActivePage("settings");
+                  setProfileMenuOpen(false);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors text-left"
+              >
+                <Settings className="w-4 h-4 text-[var(--gold-primary)] shrink-0" />
+                <span>{t.accountSettings}</span>
+              </button>
+
+              <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setProfileMenuOpen(false);
+                  if (onRequestLogout) {
+                    onRequestLogout();
+                  } else {
+                    logout();
+                  }
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-semibold text-[var(--danger)] hover:bg-[var(--danger-bg)] transition-colors text-left"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                <span>{t.logOut}</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

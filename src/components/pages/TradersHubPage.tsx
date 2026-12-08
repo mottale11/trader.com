@@ -49,14 +49,23 @@ export const TradersHubPage: React.FC = () => {
               Manage your trading wallets, launch execution terminals, and monitor live synthetic indices.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => launchPlatform(platformMode)}
-            className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-[var(--gold-primary)] hover:bg-[var(--gold-hover)] text-[#111318] text-[13px] font-semibold transition-colors shrink-0"
-          >
-            <span>Open Trading Terminal</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActivePage("landing")}
+              className="inline-flex items-center justify-center h-10 px-4 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] hover:border-[var(--gold-border)] text-[var(--text-primary)] text-[13px] font-medium transition-colors whitespace-nowrap"
+            >
+              Platform Overview
+            </button>
+            <button
+              type="button"
+              onClick={() => launchPlatform(platformMode)}
+              className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-[var(--gold-primary)] hover:bg-[var(--gold-hover)] text-[#111318] text-[13px] font-semibold transition-colors whitespace-nowrap"
+            >
+              <span>Open Trading Terminal</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Account Wallets Grid */}

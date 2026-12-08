@@ -4,10 +4,12 @@ import { Header } from "./components/layout/Header";
 import { MobileHeader } from "./components/layout/MobileHeader";
 import { MobileBottomNav } from "./components/layout/MobileBottomNav";
 import { MobileDrawer } from "./components/layout/MobileDrawer";
+import { LiveChatDrawer } from "./components/layout/LiveChatDrawer";
 import { ActivitySidebar } from "./components/trading/ActivitySidebar";
 import { TradingChart } from "./components/chart/TradingChart";
 import { ExecutionPanel } from "./components/trading/ExecutionPanel";
 import { MobileTradingView } from "./components/trading/MobileTradingView";
+import { LandingPage } from "./components/pages/LandingPage";
 import { TradersHubPage } from "./components/pages/TradersHubPage";
 import { DepositPage } from "./components/pages/DepositPage";
 import { WithdrawPage } from "./components/pages/WithdrawPage";
@@ -54,9 +56,19 @@ const TerminalShell: React.FC = () => {
     );
   }
 
+  if (activePage === "landing") {
+    return (
+      <>
+        <LandingPage />
+        <LiveChatDrawer />
+        <ToastContainer />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen md:h-screen flex flex-col bg-[var(--bg-main)] text-[var(--text-primary)] md:overflow-hidden">
-      <Header />
+      <Header onRequestLogout={() => setLogoutModalOpen(true)} />
       <MobileHeader />
 
       {/* Main Content Area */}
@@ -90,6 +102,7 @@ const TerminalShell: React.FC = () => {
 
       <MobileBottomNav />
       <MobileDrawer onRequestLogout={() => setLogoutModalOpen(true)} />
+      <LiveChatDrawer />
       <LogoutModal
         open={logoutModalOpen}
         onCancel={() => setLogoutModalOpen(false)}
