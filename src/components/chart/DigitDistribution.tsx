@@ -1,5 +1,21 @@
 import React from "react";
 import { useTrading } from "../../context/TradingContext";
+import { ContractDirection } from "../../types/trading";
+
+function matchesDirection(
+  digit: number,
+  direction: ContractDirection,
+  barrier?: number
+): boolean {
+  const b = barrier ?? 5;
+  if (direction === "EVEN") return digit % 2 === 0;
+  if (direction === "ODD") return digit % 2 !== 0;
+  if (direction === "MATCH") return digit === b;
+  if (direction === "DIFFER") return digit !== b;
+  if (direction === "OVER") return digit > b;
+  if (direction === "UNDER") return digit < b;
+  return false;
+}
 
 export const DigitDistribution: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const {
@@ -8,10 +24,25 @@ export const DigitDistribution: React.FC<{ compact?: boolean }> = ({ compact = f
     contractCategory,
     barrierDigit,
     setBarrierDigit,
+    openPositions,
+    autoBotRunning,
+    autoDirection,
+    tradingMode,
   } = useTrading();
 
   const activeDigit = latestTick?.lastDigit ?? null;
   const selectable = contractCategory === "match_differ" || contractCategory === "over_under";
+  const isTrading = openPositions.length > 0 || autoBotRunning;
+
+  const activeTargets: { direction: ContractDirection; barrier?: number }[] = [
+    ...openPositions.map((p) => ({
+      direction: p.direction,
+      barrier: p.barrierDigit,
+    })),
+    ...(tradingMode === "AUTO" && autoBotRunning
+      ? [{ direction: autoDirection, barrier: barrierDigit }]
+      : []),
+  ];
 
   const radius = compact ? 13 : 16;
   const strokeWidth = compact ? 2.4 : 2.8;
@@ -31,6 +62,11 @@ export const DigitDistribution: React.FC<{ compact?: boolean }> = ({ compact = f
         {digitStats.map((stat) => {
           const isCurrent = activeDigit === stat.digit;
           const isBarrier = selectable && barrierDigit === stat.digit;
+          const isTradeTarget =
+            isTrading &&
+            activeTargets.some((t) =>
+              matchesDirection(stat.digit, t.direction, t.barrier)
+            );
 
           let ringColor = "var(--border-main)";
           let pctColor = "text-[var(--text-secondary)]";
@@ -42,10 +78,26 @@ export const DigitDistribution: React.FC<{ compact?: boolean }> = ({ compact = f
             pctColor = "text-[var(--danger)] font-semibold";
           } else if (isCurrent) {
             ringColor = "var(--gold-primary)";
+          } else if (isTradeTarget) {
+            ringColor = "var(--gold-soft)";
           }
 
           const arcFraction = Math.min(1, Math.max(0.08, stat.percentage / 22));
           const dashOffset = circumference * (1 - arcFraction);
+
+          const svgGlowClass = isCurrent
+            ? isTrading
+              ? "drop-shadow-[0_0_8px_rgba(245,197,66,0.85)]"
+              : "drop-shadow-[0_0_5px_rgba(245,197,66,0.45)]"
+            : isTradeTarget
+            ? "drop-shadow-[0_0_6px_rgba(245,197,66,0.55)]"
+            : "";
+
+          const haloShadowClass = isCurrent
+            ? isTrading
+              ? "shadow-[0_0_14px_3px_rgba(245,197,66,0.65)]"
+              : "shadow-[0_0_10px_1px_rgba(245,197,66,0.32)]"
+            : "shadow-[0_0_11px_2px_rgba(245,197,66,0.4)]";
 
           return (
             <button
@@ -67,12 +119,27 @@ export const DigitDistribution: React.FC<{ compact?: boolean }> = ({ compact = f
                   : "cursor-default"
               }`}
             >
-              <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
+              <div
+                className="relative flex items-center justify-center"
+                style={{ width: size, height: size }}
+              >
+                {/* Outer ambient glow halo when trading or on active tick */}
+                {(isCurrent || isTradeTarget) && (
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-0 rounded-full ${haloShadowClass} ${
+                      isTrading && (isCurrent || isTradeTarget)
+                        ? "digit-halo-active"
+                        : ""
+                    }`}
+                  />
+                )}
+
                 <svg
                   width={size}
                   height={size}
                   viewBox={`0 0 ${size} ${size}`}
-                  className="-rotate-90"
+                  className={`-rotate-90 overflow-visible relative z-10 ${svgGlowClass}`}
                   aria-hidden="true"
                 >
                   <circle
@@ -80,7 +147,13 @@ export const DigitDistribution: React.FC<{ compact?: boolean }> = ({ compact = f
                     cy={size / 2}
                     r={radius}
                     fill="var(--bg-card)"
-                    stroke="var(--border-subtle)"
+                    stroke={
+                      isCurrent && isTrading
+                        ? "var(--gold-primary)"
+                        : isTradeTarget
+                        ? "var(--gold-border)"
+                        : "var(--border-subtle)"
+                    }
                     strokeWidth={strokeWidth}
                   />
                   <circle
@@ -96,10 +169,10 @@ export const DigitDistribution: React.FC<{ compact?: boolean }> = ({ compact = f
                   />
                 </svg>
                 <span
-                  className={`absolute font-mono-num font-bold leading-none ${
+                  className={`absolute z-10 font-mono-num font-bold leading-none ${
                     compact ? "text-[11px]" : "text-[13px]"
                   } ${
-                    isCurrent
+                    isCurrent || isTradeTarget
                       ? "text-[var(--gold-primary)]"
                       : "text-[var(--text-primary)]"
                   }`}

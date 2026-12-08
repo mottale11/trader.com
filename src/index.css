@@ -151,6 +151,22 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+@keyframes digit-halo-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.16);
+  }
+}
+
+.digit-halo-active {
+  animation: digit-halo-pulse 1.3s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
