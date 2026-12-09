@@ -112,6 +112,7 @@ interface TradingContextValue {
   setMultiplier: (val: number) => void;
   autoBotRunning: boolean;
   autoDirection: ContractDirection;
+  setAutoDirection: (dir: ContractDirection) => void;
   startAutoBot: (dir: ContractDirection) => void;
   stopAutoBot: () => void;
   getQuoteForDirection: (dir: ContractDirection) => ContractQuote;
@@ -1261,6 +1262,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setMultiplier,
     autoBotRunning,
     autoDirection,
+    setAutoDirection,
     startAutoBot,
     stopAutoBot,
     getQuoteForDirection,

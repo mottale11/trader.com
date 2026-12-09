@@ -121,6 +121,16 @@ export const INSTRUMENTS: Instrument[] = [
     volatility: 0.0015,
     intervalMs: 1000,
   },
+  {
+    symbol: "JD50",
+    name: "Jump 50 Index",
+    shortName: "Jump 50",
+    category: "Jump Indices",
+    decimals: 2,
+    basePrice: 82410.35,
+    volatility: 0.002,
+    intervalMs: 1000,
+  },
 ];
 
 export function formatQuote(price: number, decimals: number): { formatted: string; lastDigit: number } {
