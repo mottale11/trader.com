@@ -11,6 +11,7 @@ export const InstrumentSelector: React.FC<{ compact?: boolean }> = ({ compact = 
     priceDelta,
     priceDeltaPct,
     allTicksMap,
+    marketDataStatus,
   } = useTrading();
 
   const [open, setOpen] = useState(false);
@@ -38,7 +39,7 @@ export const InstrumentSelector: React.FC<{ compact?: boolean }> = ({ compact = 
     );
   }, [instruments, query]);
 
-  const categories = ["Volatility (1s)", "Volatility", "Jump Indices"] as const;
+  const categories = ["Volatility (1s)", "Volatility", "Jump Indices", "Other Synthetic"] as const;
   const isUp = priceDelta >= 0;
 
   return (
@@ -76,7 +77,7 @@ export const InstrumentSelector: React.FC<{ compact?: boolean }> = ({ compact = 
                 compact ? "text-[11px]" : "text-[12px]"
               }`}
             >
-              {latestTick ? latestTick.formatted : selectedInstrument.basePrice.toFixed(selectedInstrument.decimals)}
+              {latestTick ? latestTick.formatted : "—"}
             </span>
             <span
               className={`inline-flex items-center gap-0.5 font-medium ${
@@ -99,6 +100,17 @@ export const InstrumentSelector: React.FC<{ compact?: boolean }> = ({ compact = 
                 <TrendingDown className="w-3 h-3" />
               )}
             </span>
+          </div>
+          <div
+            className={`mt-0.5 text-[9px] font-semibold uppercase tracking-wide ${
+              marketDataStatus.status === "live"
+                ? "text-[var(--success)]"
+                : marketDataStatus.status === "stale"
+                  ? "text-[var(--danger)]"
+                  : "text-[var(--text-muted)]"
+            }`}
+          >
+            {marketDataStatus.status}
           </div>
         </div>
       </button>
@@ -139,6 +151,7 @@ export const InstrumentSelector: React.FC<{ compact?: boolean }> = ({ compact = 
                         <button
                           key={inst.symbol}
                           type="button"
+                          disabled={!inst.enabled || !inst.available}
                           onClick={() => {
                             selectInstrument(inst.symbol);
                             setOpen(false);
@@ -148,19 +161,19 @@ export const InstrumentSelector: React.FC<{ compact?: boolean }> = ({ compact = 
                             active
                               ? "bg-[var(--gold-tint)] border border-[var(--gold-border)]"
                               : "hover:bg-[var(--bg-elevated)]"
-                          }`}
+                          } disabled:opacity-45 disabled:cursor-not-allowed`}
                         >
                           <div className="min-w-0">
                             <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
                               {inst.name}
                             </div>
                             <div className="text-[11px] text-[var(--text-muted)]">
-                              {inst.intervalMs === 1000 ? "1s tick" : "2s tick"}
+                              {!inst.available ? "Unavailable" : !inst.enabled ? "Disabled" : "Deriv live"}
                             </div>
                           </div>
                           <div className="text-right font-mono-num shrink-0 ml-2">
                             <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                              {last ? last.formatted : inst.basePrice.toFixed(inst.decimals)}
+                              {last ? last.formatted : "—"}
                             </div>
                             <div
                               className={`text-[10px] font-medium ${

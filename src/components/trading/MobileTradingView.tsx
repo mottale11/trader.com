@@ -15,6 +15,7 @@ const PRESETS = [1, 5, 10, 25, 50, 100];
 
 export const MobileTradingView: React.FC = () => {
   const {
+    accountType,
     contractCategory,
     setContractCategory,
     tradingMode,
@@ -28,9 +29,13 @@ export const MobileTradingView: React.FC = () => {
     autoDirection,
     getQuoteForDirection,
     placeTrade,
+    orderEntryEnabled,
+    orderEntryReason,
+    tradeSubmitting,
     sessionStats,
     t,
   } = useTrading();
+  const orderButtonsDisabled = !orderEntryEnabled || tradeSubmitting || accountType !== "real";
 
   const [chartExpanded, setChartExpanded] = useState(false);
 
@@ -106,7 +111,9 @@ export const MobileTradingView: React.FC = () => {
       {/* Mobile Trading Controls */}
       <div className="px-3 pt-3 space-y-2.5">
         <div role="status" className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] p-2.5 text-[11px] leading-5 text-[var(--danger)]">
-          Market quotes are simulated previews. Order entry is disabled until a verified broker and live feed are connected.
+          {orderEntryEnabled
+            ? "Trades are submitted to and settled by the server."
+            : `Order entry is paused. ${orderEntryReason ?? "Settlement worker unavailable."}`}
         </div>
 
         {/* Barrier Digit Selector when Match/Differ or Over/Under */}
@@ -236,7 +243,7 @@ export const MobileTradingView: React.FC = () => {
             <div className="grid grid-cols-2 gap-2 pt-0.5">
               <button
                 type="button"
-                disabled={!isLeftStopping && !leftQuote.valid}
+                disabled={orderButtonsDisabled || !leftQuote.valid}
                 onClick={() => handleAction(leftDir)}
                 className={`flex items-center justify-between px-3 py-2.5 rounded-xl disabled:opacity-40 transition-colors min-h-[54px] ${
                   isLeftStopping
@@ -282,7 +289,7 @@ export const MobileTradingView: React.FC = () => {
 
               <button
                 type="button"
-                disabled={!isRightStopping && !rightQuote.valid}
+                disabled={orderButtonsDisabled || !rightQuote.valid}
                 onClick={() => handleAction(rightDir)}
                 className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--danger)] hover:bg-[var(--danger-hover)] disabled:opacity-40 text-white transition-colors min-h-[54px]"
               >

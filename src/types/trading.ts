@@ -43,18 +43,20 @@ export interface Instrument {
   symbol: string;
   name: string;
   shortName: string;
-  category: "Volatility (1s)" | "Volatility" | "Jump Indices";
+  category: "Volatility (1s)" | "Volatility" | "Jump Indices" | "Other Synthetic";
   decimals: number;
-  basePrice: number;
-  volatility: number;
-  intervalMs: number;
+  available: boolean;
+  enabled: boolean;
 }
 
 export interface TickPoint {
   epoch: number;
   quote: number;
+  price: string;
   formatted: string;
   lastDigit: number;
+  receivedAt: string;
+  source: "live" | "history";
 }
 
 export interface DigitStat {

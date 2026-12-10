@@ -17,6 +17,7 @@ const PRESETS = [1, 5, 10, 25, 50, 100];
 
 export const ExecutionPanel: React.FC = () => {
   const {
+    accountType,
     tradingMode,
     contractCategory,
     setContractCategory,
@@ -32,9 +33,13 @@ export const ExecutionPanel: React.FC = () => {
     autoDirection,
     getQuoteForDirection,
     placeTrade,
+    orderEntryEnabled,
+    orderEntryReason,
+    tradeSubmitting,
     sessionStats,
     t,
   } = useTrading();
+  const orderButtonsDisabled = !orderEntryEnabled || tradeSubmitting || accountType !== "real";
 
   const handleAction = (dir: ContractDirection) => {
     placeTrade(dir);
@@ -71,7 +76,9 @@ export const ExecutionPanel: React.FC = () => {
     >
       <div className="flex-1 overflow-y-auto thin-scrollbar p-3.5 space-y-3">
         <div role="status" className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] p-2.5 text-[11px] leading-5 text-[var(--danger)]">
-          Market quotes are simulated previews. Order entry is disabled until a verified broker and live feed are connected.
+          {orderEntryEnabled
+            ? "Trades are submitted to and settled by the server."
+            : `Order entry is paused. ${orderEntryReason ?? "Settlement worker unavailable."}`}
         </div>
 
         {/* Contract Category Tabs */}
@@ -278,8 +285,9 @@ export const ExecutionPanel: React.FC = () => {
             <>
               <button
                 type="button"
+                disabled={orderButtonsDisabled}
                 onClick={() => handleAction("EVEN")}
-                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl border transition-colors text-left ${
+                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl border transition-colors text-left disabled:opacity-40 disabled:cursor-not-allowed ${
                   isEvenStopping
                     ? "bg-[var(--danger)] hover:bg-[var(--danger-hover)] border-[var(--danger)] text-white"
                     : "bg-[var(--success-bg)] hover:bg-[var(--success)]/20 border-[var(--success-border)]"
@@ -343,8 +351,9 @@ export const ExecutionPanel: React.FC = () => {
 
               <button
                 type="button"
+                disabled={orderButtonsDisabled}
                 onClick={() => handleAction("ODD")}
-                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl border transition-colors text-left ${
+                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl border transition-colors text-left disabled:opacity-40 disabled:cursor-not-allowed ${
                   isOddStopping
                     ? "bg-[var(--danger)] hover:bg-[var(--danger-hover)] border-[var(--danger)] text-white"
                     : "bg-[var(--danger-bg)] hover:bg-[var(--danger)]/20 border-[var(--danger-border)]"
@@ -418,8 +427,9 @@ export const ExecutionPanel: React.FC = () => {
             <>
               <button
                 type="button"
+                disabled={orderButtonsDisabled}
                 onClick={() => handleAction("MATCH")}
-                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl border transition-colors text-left ${
+                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl border transition-colors text-left disabled:opacity-40 disabled:cursor-not-allowed ${
                   isMatchStopping
                     ? "bg-[var(--danger)] hover:bg-[var(--danger-hover)] border-[var(--danger)] text-white"
                     : "bg-[var(--success-bg)] hover:bg-[var(--success)]/20 border-[var(--success-border)]"
@@ -485,8 +495,9 @@ export const ExecutionPanel: React.FC = () => {
 
               <button
                 type="button"
+                disabled={orderButtonsDisabled}
                 onClick={() => handleAction("DIFFER")}
-                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl border transition-colors text-left ${
+                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl border transition-colors text-left disabled:opacity-40 disabled:cursor-not-allowed ${
                   isDifferStopping
                     ? "bg-[var(--danger)] hover:bg-[var(--danger-hover)] border-[var(--danger)] text-white"
                     : "bg-[var(--danger-bg)] hover:bg-[var(--danger)]/20 border-[var(--danger-border)]"
@@ -562,7 +573,7 @@ export const ExecutionPanel: React.FC = () => {
             <>
               <button
                 type="button"
-                disabled={!isOverStopping && !leftQuote.valid}
+                disabled={orderButtonsDisabled || !leftQuote.valid}
                 onClick={() => handleAction("OVER")}
                 className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl border disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-left ${
                   isOverStopping
@@ -632,7 +643,7 @@ export const ExecutionPanel: React.FC = () => {
 
               <button
                 type="button"
-                disabled={!isUnderStopping && !rightQuote.valid}
+                disabled={orderButtonsDisabled || !rightQuote.valid}
                 onClick={() => handleAction("UNDER")}
                 className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl border disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-left ${
                   isUnderStopping

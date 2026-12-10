@@ -1,18 +1,25 @@
 import "./src/server/loadEnv";
 import express from "express";
+import { createServer } from "node:http";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { payHeroRouter, startPayHeroReconciler } from "./src/server/payhero";
+import { DerivMarketDataService } from "./src/server/derivMarketData";
+import { tradingRouter } from "./src/server/tradingApi";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const app = express();
+export const app = express();
+export default app;
 const PORT = Number(process.env.PORT) || 3000;
+const httpServer = createServer(app);
+const marketData = new DerivMarketDataService(httpServer);
 
 app.use(express.json({ limit: "1mb" }));
 app.use(payHeroRouter);
+app.use(tradingRouter);
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -31,6 +38,19 @@ function getGeminiClient(): GoogleGenAI | null {
 
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
+});
+
+app.get("/api/market/status", (_req, res) => {
+  res.json(marketData.getStatus());
+});
+
+app.get("/api/market/health", (_req, res) => {
+  const status = marketData.getStatus();
+  res.status(status.status === "live" ? 200 : 503).json(status);
+});
+
+app.get("/api/market/symbols", (_req, res) => {
+  res.json({ instruments: marketData.getInstruments() });
 });
 
 app.post("/api/ai/analyze", async (req, res) => {
@@ -99,10 +119,20 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`PalOption server listening on port ${PORT}`);
     startPayHeroReconciler();
+    marketData.start();
   });
 }
 
-startServer();
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => {
+    marketData.stop();
+    httpServer.close();
+  });
+}
+
+if (process.env.VERCEL !== "1") {
+  void startServer();
+}

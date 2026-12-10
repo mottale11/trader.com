@@ -24,11 +24,11 @@ import {
   TransactionRecord,
   UserProfile,
 } from "../types/trading";
-import { INSTRUMENTS, marketFeed } from "../services/marketEngine";
-import { soundEngine } from "../utils/sound";
+import { INSTRUMENTS } from "../services/marketEngine";
 import { TRANSLATIONS } from "../utils/i18n";
 import { supabase } from "../lib/supabase";
 import type { Session, User as SupabaseUser } from "@supabase/supabase-js";
+import { backendRequest, BackendApiError } from "../lib/backendApi";
 
 interface ContractQuote {
   stake: number;
@@ -37,6 +37,124 @@ interface ContractQuote {
   winProbPct: number;
   valid: boolean;
   reason?: string;
+}
+
+interface MarketDataStatus {
+  provider: "deriv";
+  enabled: boolean;
+  status: "disabled" | "connecting" | "live" | "stale" | "disconnected";
+  connectedAt: string | null;
+  lastTickAt: string | null;
+  activeSymbols: number;
+  activeSubscriptions: number;
+  ticksPerSecond: number;
+  reconnectCount: number;
+  errorCount: number;
+  lastError: string | null;
+  distribution: "browser_direct" | "in_process";
+  singleInstanceOnly: boolean;
+}
+
+function parseMarketDataStatus(value: unknown): MarketDataStatus | null {
+  if (!value || typeof value !== "object") return null;
+  const status = value as Partial<MarketDataStatus>;
+  if (
+    status.provider !== "deriv" ||
+    !["disabled", "connecting", "live", "stale", "disconnected"].includes(
+      status.status ?? "",
+    ) ||
+    typeof status.enabled !== "boolean" ||
+    typeof status.activeSymbols !== "number" ||
+    typeof status.activeSubscriptions !== "number" ||
+    typeof status.ticksPerSecond !== "number" ||
+    typeof status.reconnectCount !== "number" ||
+    typeof status.errorCount !== "number" ||
+    (status.connectedAt !== null && typeof status.connectedAt !== "string") ||
+    (status.lastTickAt !== null && typeof status.lastTickAt !== "string") ||
+    (status.lastError !== null && typeof status.lastError !== "string") ||
+    !["browser_direct", "in_process"].includes(status.distribution ?? "") ||
+    typeof status.singleInstanceOnly !== "boolean"
+  ) {
+    return null;
+  }
+  return status as MarketDataStatus;
+}
+
+function isInstrument(value: unknown): value is Instrument {
+  if (!value || typeof value !== "object") return false;
+  const instrument = value as Record<string, unknown>;
+  return (
+    typeof instrument.symbol === "string" &&
+    typeof instrument.name === "string" &&
+    typeof instrument.shortName === "string" &&
+    ["Volatility (1s)", "Volatility", "Jump Indices", "Other Synthetic"].includes(
+      instrument.category as string,
+    ) &&
+    typeof instrument.decimals === "number" &&
+    Number.isSafeInteger(instrument.decimals) &&
+    instrument.decimals >= 0 &&
+    instrument.decimals <= 12 &&
+    typeof instrument.available === "boolean" &&
+    typeof instrument.enabled === "boolean"
+  );
+}
+
+function parseLiveTick(value: unknown): { symbol: string; tick: TickPoint } | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Record<string, unknown>;
+  if (
+    typeof data.symbol !== "string" ||
+    typeof data.price !== "string" ||
+    typeof data.epoch !== "number" ||
+    !Number.isSafeInteger(data.epoch) ||
+    typeof data.receivedAt !== "string" ||
+    typeof data.decimals !== "number" ||
+    !Number.isSafeInteger(data.decimals) ||
+    data.decimals < 0 ||
+    data.decimals > 12 ||
+    (data.source !== "live" && data.source !== "history")
+  ) {
+    return null;
+  }
+  const quote = Number(data.price);
+  if (!Number.isFinite(quote) || quote <= 0) return null;
+  const formatted = data.price;
+  const lastDigit = Number.parseInt(formatted.at(-1) ?? "", 10);
+  if (!Number.isInteger(lastDigit)) return null;
+  return {
+    symbol: data.symbol,
+    tick: {
+      epoch: data.epoch * 1000,
+      quote,
+      price: formatted,
+      formatted,
+      lastDigit,
+      receivedAt: data.receivedAt,
+      source: data.source,
+    },
+  };
+}
+
+function parseHistoricalTick(value: unknown): TickPoint | null {
+  if (!value || typeof value !== "object") return null;
+  const tick = value as Partial<TickPoint>;
+  if (
+    typeof tick.epoch !== "number" ||
+    !Number.isSafeInteger(tick.epoch) ||
+    typeof tick.quote !== "number" ||
+    !Number.isFinite(tick.quote) ||
+    typeof tick.price !== "string" ||
+    typeof tick.formatted !== "string" ||
+    typeof tick.lastDigit !== "number" ||
+    !Number.isInteger(tick.lastDigit) ||
+    tick.lastDigit < 0 ||
+    tick.lastDigit > 9 ||
+    typeof tick.receivedAt !== "string" ||
+    tick.source !== "history"
+  ) {
+    return null;
+  }
+  return tick as TickPoint;
 }
 
 interface TradingContextValue {
@@ -80,6 +198,10 @@ interface TradingContextValue {
   ticks: TickPoint[];
   allTicksMap: Record<string, TickPoint[]>;
   latestTick: TickPoint | null;
+  marketDataStatus: MarketDataStatus;
+  orderEntryEnabled: boolean;
+  orderEntryReason: string | null;
+  tradeSubmitting: boolean;
   priceDelta: number;
   priceDeltaPct: number;
   digitStats: DigitStat[];
@@ -190,14 +312,80 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [demoBalance, setDemoBalance] = useState<number>(0);
   const [realBalance, setRealBalance] = useState<number>(0);
 
+  const [instruments, setInstruments] = useState<Instrument[]>(INSTRUMENTS);
+  const instrumentsRef = useRef<Instrument[]>(INSTRUMENTS);
   const [selectedSymbol, setSelectedSymbol] = useState("1HZ10V");
-  const [allTicksMap, setAllTicksMap] = useState<Record<string, TickPoint[]>>(() => {
-    const map: Record<string, TickPoint[]> = {};
-    for (const inst of INSTRUMENTS) {
-      map[inst.symbol] = marketFeed.getHistory(inst.symbol);
-    }
-    return map;
+  const selectedSymbolRef = useRef(selectedSymbol);
+  selectedSymbolRef.current = selectedSymbol;
+  const [allTicksMap, setAllTicksMap] = useState<Record<string, TickPoint[]>>({});
+  const [marketDataStatus, setMarketDataStatus] = useState<MarketDataStatus>({
+    provider: "deriv",
+    enabled: true,
+    status: "connecting",
+    connectedAt: null,
+    lastTickAt: null,
+    activeSymbols: 0,
+    activeSubscriptions: 0,
+    ticksPerSecond: 0,
+    reconnectCount: 0,
+    errorCount: 0,
+    lastError: null,
+    distribution: "browser_direct",
+    singleInstanceOnly: false,
   });
+  const marketSocketRef = useRef<WebSocket | null>(null);
+  const marketAuthenticatedRef = useRef(false);
+  const subscribedSymbolRef = useRef<string | null>(null);
+  const providerSubscriptionIdsRef = useRef(new Map<string, string>());
+  const historyRequestSymbolsRef = useRef(new Map<number, string>());
+  const providerRequestIdRef = useRef(0);
+  const providerActiveSymbolsRef = useRef(new Set<string>());
+  const lastBrowserTickAtRef = useRef<number | null>(null);
+  const [orderEntryEnabled, setOrderEntryEnabled] = useState(false);
+  const [orderEntryReason, setOrderEntryReason] = useState<string | null>(
+    "The persistent settlement worker is not running.",
+  );
+  const [tradeSubmitting, setTradeSubmitting] = useState(false);
+  const tradeSubmitLockRef = useRef(false);
+
+  const requestMarketSymbol = useCallback((symbol: string) => {
+    const socket = marketSocketRef.current;
+    if (!marketAuthenticatedRef.current || socket?.readyState !== WebSocket.OPEN) return;
+    const previousSymbol = subscribedSymbolRef.current;
+    if (previousSymbol && previousSymbol !== symbol) {
+      for (const [requestId, requestedSymbol] of historyRequestSymbolsRef.current) {
+        if (requestedSymbol === previousSymbol) historyRequestSymbolsRef.current.delete(requestId);
+      }
+      const subscriptionId = providerSubscriptionIdsRef.current.get(previousSymbol);
+      if (subscriptionId) {
+        providerRequestIdRef.current += 1;
+        socket.send(JSON.stringify({
+          forget: subscriptionId,
+          req_id: providerRequestIdRef.current,
+        }));
+      }
+      providerSubscriptionIdsRef.current.delete(previousSymbol);
+    }
+    if (!symbol) return;
+    if (previousSymbol === symbol && providerSubscriptionIdsRef.current.has(symbol)) return;
+    subscribedSymbolRef.current = symbol;
+    providerRequestIdRef.current += 1;
+    const historyRequestId = providerRequestIdRef.current;
+    historyRequestSymbolsRef.current.set(historyRequestId, symbol);
+    socket.send(JSON.stringify({
+      ticks_history: symbol,
+      count: 240,
+      end: "latest",
+      style: "ticks",
+      req_id: historyRequestId,
+    }));
+    providerRequestIdRef.current += 1;
+    socket.send(JSON.stringify({
+      ticks: symbol,
+      subscribe: 1,
+      req_id: providerRequestIdRef.current,
+    }));
+  }, []);
 
   const [chartStyle, setChartStyle] = useState<ChartStyle>("area");
   const [timeframe, setTimeframe] = useState<TimeframeOption>("1T");
@@ -220,18 +408,8 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [autoBotRunning, setAutoBotRunning] = useState(false);
   const [autoDirection, setAutoDirection] = useState<ContractDirection>("EVEN");
-  const autoBaseStakeRef = useRef<number>(10);
-  const autoCurrentStakeRef = useRef<number>(10);
-  const autoSessionPLRef = useRef<number>(0);
-
   const [positions, setPositions] = useState<Position[]>([]);
-  const positionsRef = useRef<Position[]>(positions);
-  positionsRef.current = positions;
-
-  const demoBalanceRef = useRef<number>(demoBalance);
-  demoBalanceRef.current = demoBalance;
-  const realBalanceRef = useRef<number>(realBalance);
-  realBalanceRef.current = realBalance;
+  const settlementRefreshErrorRef = useRef(false);
 
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -519,7 +697,6 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
           referralCode: "",
         });
         setPositions([]);
-        positionsRef.current = [];
         setTransactions([]);
         setNotifications([]);
         setChatMessages([]);
@@ -531,9 +708,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
           enabled: false,
         });
         setRealBalance(0);
-        realBalanceRef.current = 0;
         setDemoBalance(0);
-        demoBalanceRef.current = 0;
         setAccountType("real");
       }
       setAuthLoading(false);
@@ -635,15 +810,18 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [authUserId, backendLimitsLoaded, limits, pushToast]);
 
   const selectedInstrument = useMemo(
-    () => INSTRUMENTS.find((i) => i.symbol === selectedSymbol) ?? INSTRUMENTS[0],
-    [selectedSymbol]
+    () =>
+      instruments.find((instrument) => instrument.symbol === selectedSymbol) ??
+      INSTRUMENTS[0],
+    [instruments, selectedSymbol]
   );
 
   const selectInstrument = useCallback((symbol: string) => {
+    const instrument = instruments.find((item) => item.symbol === symbol);
+    if (!instrument?.enabled || !instrument.available) return;
     setSelectedSymbol(symbol);
-    marketFeed.setActiveSymbol(symbol);
     setDrawings([]);
-  }, []);
+  }, [instruments]);
 
   // Contract quote calculator
   const getQuoteForDirection = useCallback(
@@ -712,167 +890,466 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [stakeAmount, stakeBasis, barrierDigit]
   );
 
-  const settleTick = useCallback(
-    (symbol: string, tick: TickPoint) => {
-      const prev = positionsRef.current;
-      let changed = false;
-      const settledBatch: Position[] = [];
+  useEffect(() => {
+    if (authLoading) return;
+    const supabaseClient = supabase;
+    if (!authUserId || !supabaseClient) {
+      setMarketDataStatus((previous) => ({
+        ...previous,
+        status: "disconnected",
+        lastError: "Sign in to receive live market data.",
+      }));
+      return;
+    }
 
-      const nextPositions = prev.map((pos) => {
-        if (pos.status !== "open" || pos.instrumentSymbol !== symbol) return pos;
-        changed = true;
-        const remaining = pos.ticksRemaining - 1;
-        if (remaining > 0) {
-          return { ...pos, ticksRemaining: remaining };
-        }
+    let disposed = false;
+    let retryAttempt = 0;
+    let reconnectTimer: number | undefined;
+    let catalogTimer: number | undefined;
+    let healthTimer: number | undefined;
+    let socket: WebSocket | null = null;
+    let marketCatalog: Instrument[] = [];
+    const wsUrl =
+      import.meta.env.VITE_DERIV_PUBLIC_WS_URL?.trim() ||
+      "wss://api.derivws.com/trading/v1/options/ws/public";
 
-        const d = tick.lastDigit;
-        let won = false;
-        if (pos.direction === "EVEN") won = d % 2 === 0;
-        else if (pos.direction === "ODD") won = d % 2 !== 0;
-        else if (pos.direction === "MATCH") won = d === (pos.barrierDigit ?? 0);
-        else if (pos.direction === "DIFFER") won = d !== (pos.barrierDigit ?? 0);
-        else if (pos.direction === "OVER") won = d > (pos.barrierDigit ?? 4);
-        else if (pos.direction === "UNDER") won = d < (pos.barrierDigit ?? 5);
+    const updateCatalog = () => {
+      const nextInstruments = marketCatalog.map((instrument) => ({
+        ...instrument,
+        available:
+          instrument.available && providerActiveSymbolsRef.current.has(instrument.symbol),
+      }));
+      instrumentsRef.current = nextInstruments;
+      setInstruments(nextInstruments);
+      setMarketDataStatus((previous) => ({
+        ...previous,
+        enabled: true,
+        activeSymbols: nextInstruments.filter((instrument) => instrument.available).length,
+        activeSubscriptions: providerSubscriptionIdsRef.current.size,
+      }));
+      const currentSymbol = selectedSymbolRef.current;
+      const chosen =
+        nextInstruments.find(
+          (instrument) =>
+            instrument.symbol === currentSymbol && instrument.enabled && instrument.available,
+        ) ??
+        nextInstruments.find((instrument) => instrument.enabled && instrument.available);
+      if (chosen) {
+        if (chosen.symbol !== currentSymbol) setSelectedSymbol(chosen.symbol);
+        requestMarketSymbol(chosen.symbol);
+      } else {
+        requestMarketSymbol("");
+      }
+    };
 
-        const profitLoss = won
-          ? Number((pos.payout - pos.stake).toFixed(2))
-          : -pos.stake;
+    const loadMarketControls = async () => {
+      const result = await backendRequest<{ instruments: Instrument[] }>("/api/v1/trading/markets");
+      if (disposed) return;
+      marketCatalog = result.instruments.filter(isInstrument);
+      updateCatalog();
+    };
 
-        const closedPos: Position = {
-          ...pos,
-          ticksRemaining: 0,
-          exitPrice: tick.formatted,
-          exitDigit: d,
-          exitTime: tick.epoch,
-          status: won ? "won" : "lost",
-          profitLoss,
-        };
-        settledBatch.push(closedPos);
-        return closedPos;
-      });
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer !== undefined) return;
+      const base = Math.min(1000 * 2 ** Math.min(retryAttempt, 5), 30_000);
+      const randomValue = window.crypto.getRandomValues(new Uint32Array(1))[0] / 0xffffffff;
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = undefined;
+        void connect();
+      }, Math.round(base * (0.8 + randomValue * 0.4)));
+      retryAttempt += 1;
+      setMarketDataStatus((previous) => ({
+        ...previous,
+        reconnectCount: previous.reconnectCount + 1,
+      }));
+    };
 
-      if (!changed) return;
+    const connect = () => {
+      if (disposed) return;
+      try {
+        const connection = new WebSocket(wsUrl);
+        socket = connection;
+        marketSocketRef.current = connection;
 
-      positionsRef.current = nextPositions;
-      setPositions(nextPositions);
-
-      if (settledBatch.length === 0) return;
-
-      let demoPayoutTotal = 0;
-      let realPayoutTotal = 0;
-      const newTxRecords: TransactionRecord[] = [];
-
-      for (const settled of settledBatch) {
-        const isWin = settled.status === "won";
-        if (isWin) {
-          soundEngine.playWin(soundEnabled);
-          if (settled.accountType === "demo") {
-            demoPayoutTotal += settled.payout;
-          } else {
-            realPayoutTotal += settled.payout;
-          }
-        } else {
-          soundEngine.playLoss(soundEnabled);
-        }
-
-        newTxRecords.unshift({
-          id: createUniqueId("TX"),
-          type: isWin ? "trade_payout" : "trade_stake",
-          accountType: settled.accountType,
-          amount: isWin ? settled.payout : -settled.stake,
-          balanceAfter: 0,
-          reference: settled.id,
-          status: "completed",
-          timestamp: Date.now(),
-          description: `${settled.direction} ${isWin ? "Won" : "Lost"} · ${settled.instrumentName}`,
+        connection.addEventListener("open", () => {
+          marketAuthenticatedRef.current = true;
+          retryAttempt = 0;
+          lastBrowserTickAtRef.current = null;
+          setMarketDataStatus((previous) => ({
+            ...previous,
+            enabled: true,
+            status: "connecting",
+            connectedAt: new Date().toISOString(),
+            lastError: null,
+            distribution: "browser_direct",
+            singleInstanceOnly: false,
+          }));
+          providerRequestIdRef.current += 1;
+          connection.send(JSON.stringify({
+            active_symbols: "brief",
+            req_id: providerRequestIdRef.current,
+          }));
+          void loadMarketControls().catch((error: unknown) => {
+            if (!disposed) {
+              setMarketDataStatus((previous) => ({
+                ...previous,
+                lastError: error instanceof Error ? error.message : "Market controls could not be loaded.",
+              }));
+            }
+          });
+          catalogTimer = window.setInterval(() => {
+            void loadMarketControls().catch((error: unknown) => {
+              if (!disposed) {
+                setMarketDataStatus((previous) => ({
+                  ...previous,
+                  lastError: error instanceof Error ? error.message : "Market controls could not be refreshed.",
+                }));
+              }
+            });
+          }, 30_000);
+          healthTimer = window.setInterval(() => {
+            const lastTickAt = lastBrowserTickAtRef.current;
+            setMarketDataStatus((previous) => ({
+              ...previous,
+              status: !lastTickAt
+                ? "connecting"
+                : Date.now() - lastTickAt > 5000
+                  ? "stale"
+                  : "live",
+            }));
+          }, 1000);
         });
 
-        if (!settled.isAuto) {
-          pushToast({
-            title: isWin
-              ? `Won +$${settled.profitLoss.toFixed(2)}`
-              : `Lost -$${settled.stake.toFixed(2)}`,
-            description: `${settled.direction} · Exit digit ${settled.exitDigit} (${settled.exitPrice})`,
-            variant: isWin ? "success" : "danger",
-          });
-        }
+        connection.addEventListener("message", (event) => {
+          let message: {
+            active_symbols?: unknown[];
+            error?: { code?: string; message?: string };
+            history?: { prices?: unknown[]; times?: unknown[] };
+            msg_type?: string;
+            pip_size?: number;
+            req_id?: number;
+            subscription?: { id?: string };
+            tick?: { epoch?: number; quote?: number; symbol?: string };
+          };
+          try {
+            message = JSON.parse(String(event.data)) as typeof message;
+          } catch {
+            return;
+          }
 
-        if (settled.isAuto) {
-          autoSessionPLRef.current = Number(
-            (autoSessionPLRef.current + settled.profitLoss).toFixed(2)
-          );
-          if (isWin) {
-            autoCurrentStakeRef.current = autoBaseStakeRef.current;
-          } else {
-            const nextStake = Number(
-              (autoCurrentStakeRef.current * Math.max(1, multiplier)).toFixed(2)
+          if (message.error) {
+            setMarketDataStatus((previous) => ({
+              ...previous,
+              lastError: message.error?.message ?? "The Deriv market feed rejected a request.",
+            }));
+            return;
+          }
+
+          if (message.msg_type === "active_symbols" && Array.isArray(message.active_symbols)) {
+            providerActiveSymbolsRef.current = new Set(
+              message.active_symbols
+                .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+                .filter((item) => item.exchange_is_open === 1 && item.is_trading_suspended !== 1)
+                .map((item) =>
+                  typeof item.underlying_symbol === "string"
+                    ? item.underlying_symbol
+                    : item.symbol,
+                )
+                .filter((symbol): symbol is string => typeof symbol === "string"),
             );
-            autoCurrentStakeRef.current = Math.min(5000, nextStake);
+            updateCatalog();
+            return;
           }
 
-          if (autoSessionPLRef.current >= targetProfit) {
-            setAutoBotRunning(false);
-            pushToast({
-              title: "Target Profit Reached",
-              description: `Auto session stopped at +$${autoSessionPLRef.current.toFixed(2)}`,
-              variant: "success",
+          if (message.msg_type === "tick" && message.tick) {
+            const { symbol, epoch, quote } = message.tick;
+            if (
+              typeof symbol !== "string" ||
+              !Number.isSafeInteger(epoch) ||
+              typeof quote !== "number" ||
+              !Number.isFinite(quote) ||
+              quote <= 0
+            ) return;
+            if (symbol !== selectedSymbolRef.current) return;
+            const instrument = instrumentsRef.current.find((item) => item.symbol === symbol);
+            if (!instrument || !instrument.enabled || !instrument.available) return;
+            if (message.subscription?.id) {
+              providerSubscriptionIdsRef.current.set(symbol, message.subscription.id);
+            }
+            const formatted = quote.toFixed(instrument.decimals);
+            const lastDigit = Number.parseInt(formatted.at(-1) ?? "", 10);
+            if (!Number.isInteger(lastDigit)) return;
+            const receivedAt = new Date().toISOString();
+            const point: TickPoint = {
+              epoch: Number(epoch) * 1000,
+              quote,
+              price: formatted,
+              formatted,
+              lastDigit,
+              receivedAt,
+              source: "live",
+            };
+            lastBrowserTickAtRef.current = Date.now();
+            setMarketDataStatus((previous) => ({
+              ...previous,
+              status: "live",
+              lastTickAt: receivedAt,
+              activeSubscriptions: providerSubscriptionIdsRef.current.size,
+              lastError: null,
+            }));
+            setAllTicksMap((previous) => {
+              const current = previous[symbol] ?? [];
+              const last = current[current.length - 1];
+              if (last && point.epoch <= last.epoch) return previous;
+              return { ...previous, [symbol]: [...current, point].slice(-1000) };
             });
-          } else if (autoSessionPLRef.current <= -Math.abs(stopLoss)) {
-            setAutoBotRunning(false);
-            pushToast({
-              title: "Stop Loss Triggered",
-              description: `Auto session stopped at -$${Math.abs(autoSessionPLRef.current).toFixed(2)}`,
-              variant: "danger",
+            return;
+          }
+
+          if (message.msg_type === "history" && typeof message.req_id === "number") {
+            const symbol = historyRequestSymbolsRef.current.get(message.req_id);
+            historyRequestSymbolsRef.current.delete(message.req_id);
+            if (
+              !symbol ||
+              !Array.isArray(message.history?.prices) ||
+              !Array.isArray(message.history?.times)
+            ) return;
+            const instrument = instrumentsRef.current.find((item) => item.symbol === symbol);
+            if (!instrument) return;
+            const receivedAt = new Date().toISOString();
+            const historyTicks: TickPoint[] = [];
+            const prices = message.history.prices;
+            const times = message.history.times;
+            for (let index = 0; index < Math.min(prices.length, times.length); index += 1) {
+              const quote = Number(prices[index]);
+              const epoch = Number(times[index]);
+              if (!Number.isFinite(quote) || quote <= 0 || !Number.isSafeInteger(epoch)) continue;
+              const formatted = quote.toFixed(instrument.decimals);
+              const lastDigit = Number.parseInt(formatted.at(-1) ?? "", 10);
+              if (!Number.isInteger(lastDigit)) continue;
+              historyTicks.push({
+                epoch: epoch * 1000,
+                quote,
+                price: formatted,
+                formatted,
+                lastDigit,
+                receivedAt,
+                source: "history",
+              });
+            }
+            setAllTicksMap((previous) => {
+              const uniqueTicks = new Map<number, TickPoint>();
+              for (const tick of previous[symbol] ?? []) uniqueTicks.set(tick.epoch, tick);
+              for (const tick of historyTicks) {
+                if (!uniqueTicks.has(tick.epoch)) uniqueTicks.set(tick.epoch, tick);
+              }
+              return {
+                ...previous,
+                [symbol]: [...uniqueTicks.values()]
+                  .sort((left, right) => left.epoch - right.epoch)
+                  .slice(-1000),
+              };
             });
           }
-        }
-      }
+        });
 
-      if (demoPayoutTotal > 0) {
-        const nextDemo = Number((demoBalanceRef.current + demoPayoutTotal).toFixed(2));
-        demoBalanceRef.current = nextDemo;
-        setDemoBalance(nextDemo);
-      }
-      if (realPayoutTotal > 0) {
-        const nextReal = Number((realBalanceRef.current + realPayoutTotal).toFixed(2));
-        realBalanceRef.current = nextReal;
-        setRealBalance(nextReal);
-      }
-      if (newTxRecords.length > 0) {
-        setTransactions((txs) => [...newTxRecords, ...txs]);
-      }
-    },
-    [soundEnabled, pushToast, multiplier, targetProfit, stopLoss]
-  );
+        connection.addEventListener("close", () => {
+          if (marketSocketRef.current === connection) marketSocketRef.current = null;
+          marketAuthenticatedRef.current = false;
+          subscribedSymbolRef.current = null;
+          lastBrowserTickAtRef.current = null;
+          providerSubscriptionIdsRef.current.clear();
+          historyRequestSymbolsRef.current.clear();
+          if (catalogTimer !== undefined) window.clearInterval(catalogTimer);
+          if (healthTimer !== undefined) window.clearInterval(healthTimer);
+          setMarketDataStatus((previous) => ({
+            ...previous,
+            status: "disconnected",
+            lastError: "Market data connection interrupted.",
+          }));
+          scheduleReconnect();
+        });
 
-  // Subscribe to market feed
+        connection.addEventListener("error", () => {
+          setMarketDataStatus((previous) => ({
+            ...previous,
+            status: "disconnected",
+            lastError: "Could not connect to the market-data service.",
+            errorCount: previous.errorCount + 1,
+          }));
+        });
+      } catch (error) {
+        setMarketDataStatus((previous) => ({
+          ...previous,
+          status: "disconnected",
+          lastError: error instanceof Error ? error.message : "Could not connect to the market-data service.",
+        }));
+        scheduleReconnect();
+      }
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
+      if (catalogTimer !== undefined) window.clearInterval(catalogTimer);
+      if (healthTimer !== undefined) window.clearInterval(healthTimer);
+      marketAuthenticatedRef.current = false;
+      subscribedSymbolRef.current = null;
+      providerActiveSymbolsRef.current.clear();
+      providerSubscriptionIdsRef.current.clear();
+      historyRequestSymbolsRef.current.clear();
+      if (marketSocketRef.current === socket) marketSocketRef.current = null;
+      socket?.close();
+    };
+  }, [authLoading, authUserId, requestMarketSymbol]);
+
   useEffect(() => {
-    const unsub = marketFeed.subscribe((symbol, nextTicks) => {
-      setAllTicksMap((prev) => ({
-        ...prev,
-        [symbol]: nextTicks,
-      }));
-      const newest = nextTicks[nextTicks.length - 1];
-      if (newest) {
-        settleTick(symbol, newest);
+    requestMarketSymbol(selectedSymbol);
+  }, [requestMarketSymbol, selectedSymbol]);
+
+  useEffect(() => {
+    if (authLoading || !authUserId) {
+      setOrderEntryEnabled(false);
+      setOrderEntryReason(
+        authLoading ? "Checking your secure session." : "Sign in to check trading availability.",
+      );
+      return;
+    }
+
+    let active = true;
+    const refreshReadiness = async () => {
+      try {
+        const status = await backendRequest<{
+          orderEntryEnabled: boolean;
+          disabledReason: string | null;
+        }>("/api/v1/trading/status");
+        if (!active) return;
+        setOrderEntryEnabled(status.orderEntryEnabled);
+        setOrderEntryReason(status.disabledReason);
+      } catch (error: unknown) {
+        if (!active) return;
+        setOrderEntryEnabled(false);
+        setOrderEntryReason(
+          error instanceof BackendApiError
+            ? error.message
+            : "Trading readiness could not be verified.",
+        );
       }
-    });
-    return unsub;
-  }, [settleTick]);
+    };
+
+    void refreshReadiness();
+    const timer = window.setInterval(() => void refreshReadiness(), 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [authLoading, authUserId]);
 
   const currentBalance = accountType === "demo" ? demoBalance : realBalance;
 
   const placeTrade = useCallback(
-    (_dir: ContractDirection, _overrideStake?: number, _isAuto = false): boolean => {
-      pushToast({
-        title: "Trading is unavailable",
-        description: "Order entry is paused until a verified live market and broker provider are configured.",
-        variant: "danger",
-      });
-      return false;
+    (dir: ContractDirection, overrideStake?: number, isAuto = false): boolean => {
+      if (isAuto) {
+        pushToast({
+          title: "Automated trading is unavailable",
+          description: "Automated strategies must be implemented and risk-checked on the server.",
+          variant: "danger",
+        });
+        return false;
+      }
+      if (!orderEntryEnabled || tradeSubmitLockRef.current || accountType !== "real" || !authUserId) {
+        pushToast({
+          title: "Trading is unavailable",
+          description: orderEntryReason ?? "The server-side settlement worker is not ready.",
+          variant: "danger",
+        });
+        return false;
+      }
+      if (!supabase) {
+        pushToast({
+          title: "Trading is unavailable",
+          description: "Your secure account connection is not configured.",
+          variant: "danger",
+        });
+        return false;
+      }
+
+      tradeSubmitLockRef.current = true;
+      setTradeSubmitting(true);
+      void (async () => {
+        let accepted = false;
+        try {
+          const result = await backendRequest<{
+            positionId: string;
+            stake: number;
+            payout: number;
+            entryPrice: number;
+            entryDigit: number;
+          }>("/api/v1/trades", {
+            method: "POST",
+            headers: { "Idempotency-Key": window.crypto.randomUUID() },
+            body: JSON.stringify({
+              symbol: selectedSymbol,
+              category: contractCategory,
+              direction: dir,
+              barrierDigit,
+              amount: String(overrideStake ?? stakeAmount),
+              amountBasis: stakeBasis,
+              ticksDuration,
+            }),
+          });
+          accepted = true;
+          pushToast({
+            title: "Trade accepted",
+            description: `${dir} · $${Number(result.stake).toFixed(2)} stake · entry digit ${result.entryDigit}.`,
+            variant: "success",
+          });
+          const { data, error } = await supabase.auth.getUser();
+          if (error || !data.user || data.user.id !== authUserId) {
+            pushToast({
+              title: "Trade accepted; refresh required",
+              description: "The server accepted the order, but account data could not be refreshed.",
+              variant: "info",
+            });
+          } else {
+            await loadAuthenticatedProfile(data.user);
+          }
+        } catch (error: unknown) {
+          if (accepted) {
+            pushToast({
+              title: "Trade accepted; refresh required",
+              description: "The server accepted the order, but account data could not be refreshed.",
+              variant: "info",
+            });
+          } else {
+            pushToast({
+              title: "Trade was not accepted",
+              description: error instanceof Error ? error.message : "The server could not accept this trade.",
+              variant: "danger",
+            });
+          }
+        } finally {
+          tradeSubmitLockRef.current = false;
+          setTradeSubmitting(false);
+        }
+      })();
+      return true;
     },
-    [pushToast]
+    [
+      accountType,
+      authUserId,
+      barrierDigit,
+      contractCategory,
+      loadAuthenticatedProfile,
+      orderEntryEnabled,
+      orderEntryReason,
+      pushToast,
+      selectedSymbol,
+      stakeAmount,
+      stakeBasis,
+      ticksDuration,
+    ]
   );
 
   const ticks = useMemo(
@@ -890,7 +1367,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       : 0;
 
   const digitStats: DigitStat[] = useMemo(() => {
-    const windowTicks = ticks.slice(-200);
+    const windowTicks = ticks.filter((tick) => tick.source === "live").slice(-200);
     const counts = Array(10).fill(0);
     for (const tk of windowTicks) {
       counts[tk.lastDigit] += 1;
@@ -918,6 +1395,102 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [positions]
   );
 
+  useEffect(() => {
+    const client = supabase;
+    if (!authUserId || !client || openPositions.length === 0) return;
+    let active = true;
+    let refreshing = false;
+    const refreshSettledTrades = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const [accountsResult, positionsResult, transactionsResult] = await Promise.all([
+          client.from("trading_accounts").select("id,account_type,balance").eq("user_id", authUserId),
+          client.from("trade_positions").select("*").eq("user_id", authUserId)
+            .order("created_at", { ascending: false }).limit(120),
+          client.from("account_transactions").select("*").eq("user_id", authUserId)
+            .order("created_at", { ascending: false }).limit(120),
+        ]);
+        if (!active) return;
+        const failure = accountsResult.error ?? positionsResult.error ?? transactionsResult.error;
+        if (failure) {
+          if (!settlementRefreshErrorRef.current) {
+            pushToast({
+              title: "Trade settlement update unavailable",
+              description: "The server has not changed your account display; refresh the page to retry.",
+              variant: "danger",
+            });
+            settlementRefreshErrorRef.current = true;
+          }
+          return;
+        }
+        settlementRefreshErrorRef.current = false;
+        const accountTypeById = new Map(
+          (accountsResult.data ?? []).map((account) => [
+            account.id,
+            account.account_type === "demo" ? "demo" as const : "real" as const,
+          ]),
+        );
+        const nextPositions = (positionsResult.data ?? []).map((row): Position => ({
+          id: row.id,
+          instrumentSymbol: row.instrument_symbol,
+          instrumentName: row.instrument_symbol,
+          category: row.contract_category,
+          direction: row.direction,
+          barrierDigit: row.barrier_digit ?? undefined,
+          accountType: accountTypeById.get(row.account_id) ?? "real",
+          stake: Number(row.stake),
+          payout: Number(row.payout),
+          returnPct: Number(row.return_pct),
+          entryPrice: String(row.entry_price),
+          entryDigit: row.entry_digit,
+          entryTime: new Date(row.entry_at).getTime(),
+          ticksDuration: row.ticks_duration,
+          ticksRemaining: row.ticks_remaining,
+          exitPrice: row.exit_price === null ? undefined : String(row.exit_price),
+          exitDigit: row.exit_digit ?? undefined,
+          exitTime: row.exit_at ? new Date(row.exit_at).getTime() : undefined,
+          status: row.status,
+          profitLoss: Number(row.profit_loss),
+          isAuto: row.is_auto,
+        }));
+        setPositions(nextPositions);
+        setTransactions((transactionsResult.data ?? []).map((row): TransactionRecord => ({
+          id: row.id,
+          type: row.transaction_type,
+          accountType: accountTypeById.get(row.account_id) ?? "real",
+          amount: Number(row.amount),
+          balanceAfter: Number(row.balance_after),
+          method: row.payment_method ?? undefined,
+          reference: row.reference,
+          status: row.status,
+          timestamp: new Date(row.created_at).getTime(),
+          description: row.description,
+        })));
+        const realAccount = (accountsResult.data ?? []).find((account) => account.account_type === "real");
+        if (realAccount) setRealBalance(Number(realAccount.balance));
+      } catch {
+        if (active && !settlementRefreshErrorRef.current) {
+          pushToast({
+            title: "Trade settlement update unavailable",
+            description: "The server has not changed your account display; refresh the page to retry.",
+            variant: "danger",
+          });
+          settlementRefreshErrorRef.current = true;
+        }
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    void refreshSettledTrades();
+    const timer = window.setInterval(() => void refreshSettledTrades(), 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [authUserId, openPositions.length, pushToast]);
+
   const sessionStats = useMemo(() => {
     const closed = positions.filter((p) => p.status !== "open");
     const wins = closed.filter((p) => p.status === "won").length;
@@ -935,7 +1508,6 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const resetSession = useCallback(() => {
     setPositions((prev) => prev.filter((p) => p.status === "open"));
-    autoSessionPLRef.current = 0;
     pushToast({
       title: "Session History Cleared",
       description: "Closed session records have been reset.",
@@ -1143,12 +1715,16 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     resetDemoBalance,
     depositFunds,
     withdrawFunds,
-    instruments: INSTRUMENTS,
+    instruments,
     selectedInstrument,
     selectInstrument,
     ticks,
     allTicksMap,
     latestTick,
+    marketDataStatus,
+    orderEntryEnabled,
+    orderEntryReason,
+    tradeSubmitting,
     priceDelta,
     priceDeltaPct,
     digitStats,

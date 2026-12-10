@@ -30,31 +30,40 @@ interface CandleBar {
 
 function buildCandles(ticks: TickPoint[], tf: TimeframeOption): CandleBar[] {
   if (ticks.length === 0) return [];
-  const bucketSec =
-    tf === "1T" ? 1 : tf === "1m" ? 6 : tf === "5m" ? 15 : tf === "15m" ? 30 : 60;
-  // Since tick history spans ~4-8 minutes, group in realistic visual bucket sizes so switching timeframes immediately updates the structure
-  const bars: CandleBar[] = [];
-  for (let i = 0; i < ticks.length; i += bucketSec) {
-    const slice = ticks.slice(i, i + bucketSec);
-    if (slice.length === 0) continue;
-    const open = slice[0].quote;
-    const close = slice[slice.length - 1].quote;
-    let high = open;
-    let low = open;
-    for (const s of slice) {
-      if (s.quote > high) high = s.quote;
-      if (s.quote < low) low = s.quote;
-    }
-    bars.push({
-      epoch: slice[slice.length - 1].epoch,
-      open,
-      high,
-      low,
-      close,
-      lastDigit: slice[slice.length - 1].lastDigit,
-    });
+  const bucketSeconds =
+    tf === "1T" ? 0 : tf === "1m" ? 60 : tf === "5m" ? 300 : tf === "15m" ? 900 : 3600;
+  if (bucketSeconds === 0) {
+    return ticks.map((tick) => ({
+      epoch: tick.epoch,
+      open: tick.quote,
+      high: tick.quote,
+      low: tick.quote,
+      close: tick.quote,
+      lastDigit: tick.lastDigit,
+    }));
   }
-  return bars;
+
+  const barsByOpenTime = new Map<number, CandleBar>();
+  for (const tick of ticks) {
+    const bucketStart = Math.floor(tick.epoch / (bucketSeconds * 1000)) * bucketSeconds * 1000;
+    const candle = barsByOpenTime.get(bucketStart);
+    if (!candle) {
+      barsByOpenTime.set(bucketStart, {
+        epoch: bucketStart,
+        open: tick.quote,
+        high: tick.quote,
+        low: tick.quote,
+        close: tick.quote,
+        lastDigit: tick.lastDigit,
+      });
+      continue;
+    }
+    candle.high = Math.max(candle.high, tick.quote);
+    candle.low = Math.min(candle.low, tick.quote);
+    candle.close = tick.quote;
+    candle.lastDigit = tick.lastDigit;
+  }
+  return [...barsByOpenTime.values()].sort((left, right) => left.epoch - right.epoch);
 }
 
 function computeSMA(values: number[], period: number): (number | null)[] {
@@ -135,6 +144,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
     clearDrawings,
     theme,
     pushToast,
+    marketDataStatus,
   } = useTrading();
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -267,7 +277,19 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       const plotH = Math.max(40, height - bottomAxisH - topPad);
 
       const total = bars.length;
-      if (total < 2) return;
+      if (total < 2) {
+        ctx.fillStyle = textMuted;
+        ctx.font = `500 ${mobile ? 11 : 13}px "Plus Jakarta Sans", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.fillText(
+          marketDataStatus.status === "live"
+            ? "Waiting for live market ticks..."
+            : `Market data ${marketDataStatus.status}`,
+          width / 2,
+          height / 2,
+        );
+        return;
+      }
 
       const count = Math.min(total, visibleCount);
       const endIdx = Math.max(count, total - panOffset);
@@ -587,6 +609,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
     hoverPos,
     selectedInstrument,
     theme,
+    marketDataStatus.status,
     mobile,
   ]);
 

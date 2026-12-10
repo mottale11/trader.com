@@ -13,6 +13,7 @@ import { LandingPage } from "./components/pages/LandingPage";
 import { TradersHubPage } from "./components/pages/TradersHubPage";
 import { PayHeroDepositPage } from "./components/pages/PayHeroDepositPage";
 import { AdminDepositsPage } from "./components/pages/AdminDepositsPage";
+import { AdminMarketControlsPage } from "./components/pages/AdminMarketControlsPage";
 import { UnavailableFeaturePage } from "./components/pages/UnavailableFeaturePage";
 import { HistoryPage } from "./components/pages/HistoryPage";
 import { PositionsPage } from "./components/pages/PositionsPage";
@@ -170,6 +171,32 @@ const AdminDepositsShell: React.FC = () => {
   return <AdminDepositsPage />;
 };
 
+const AdminMarketControlsShell: React.FC = () => {
+  const { isAuthenticated, authLoading } = useTrading();
+
+  if (authLoading) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-[var(--bg-main)] text-[var(--text-secondary)]">
+        Checking your secure session…
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <AuthPage
+        mode="login"
+        onSuccess={() => window.location.assign("/admin/markets")}
+        onModeChange={(mode) => {
+          window.location.assign(mode === "signup" ? "/signup" : "/login");
+        }}
+      />
+    );
+  }
+
+  return <AdminMarketControlsPage />;
+};
+
 export default function App() {
   if (window.location.pathname === "/terms" || window.location.pathname === "/terms/") {
     return <TermsPage />;
@@ -182,6 +209,9 @@ export default function App() {
   const isAdminDepositsRoute =
     window.location.pathname === "/admin/deposits" ||
     window.location.pathname === "/admin/deposits/";
+  const isAdminMarketsRoute =
+    window.location.pathname === "/admin/markets" ||
+    window.location.pathname === "/admin/markets/";
 
   const isAuthRoute =
     window.location.pathname === "/login" ||
@@ -193,6 +223,8 @@ export default function App() {
     <TradingProvider>
       {isAdminDepositsRoute ? (
         <AdminDepositsShell />
+      ) : isAdminMarketsRoute ? (
+        <AdminMarketControlsShell />
       ) : isAuthRoute ? (
         <AuthShell />
       ) : (

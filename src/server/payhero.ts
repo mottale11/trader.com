@@ -929,10 +929,14 @@ router.get(
     const db = dbOrUnavailable(res);
     if (!db) return;
     const config = getPaymentConfig();
-    const { data: balance, error } = await db.rpc("get_payhero_kes_balance", {
-      p_user_id: currentUser(req).id,
-    });
-    if (error) {
+    const userId = currentUser(req).id;
+    const [balanceResult, accountResult] = await Promise.all([
+      db.rpc("get_payhero_kes_balance", { p_user_id: userId }),
+      db.from("trading_accounts").select("balance")
+        .eq("user_id", userId).eq("account_type", "real").eq("currency", "USD").maybeSingle(),
+    ]);
+    if (balanceResult.error || accountResult.error) {
+      const error = balanceResult.error || accountResult.error;
       logDatabaseError("wallet balance lookup", error);
       safeError(res, 503, "KES wallet is not available. Apply the PayHero database migration.");
       return;
@@ -941,7 +945,9 @@ router.get(
       available: Boolean(config),
       minimumKes: config?.minimum ?? null,
       maximumKes: config?.maximum ?? null,
-      walletBalanceKes: Number(balance || 0),
+      walletBalanceKes: Number(balanceResult.data || 0),
+      tradingBalanceUsd: Number(accountResult.data?.balance || 0),
+      conversionRateKesPerUsd: 125,
       currency: "KES",
     });
   }),
@@ -966,12 +972,15 @@ router.get(
     }
     if (typeof req.query.from === "string") query = query.gte("created_at", req.query.from);
     if (typeof req.query.to === "string") query = query.lte("created_at", req.query.to);
-    const [{ data, error, count }, balanceResult] = await Promise.all([
+    const [depositsResult, balanceResult, accountResult] = await Promise.all([
       query,
       db.rpc("get_payhero_kes_balance", { p_user_id: user.id }),
+      db.from("trading_accounts").select("balance")
+        .eq("user_id", user.id).eq("account_type", "real").eq("currency", "USD").maybeSingle(),
     ]);
-    if (error || balanceResult.error) {
-      logDatabaseError("deposit history lookup", error || balanceResult.error);
+    const { data, error, count } = depositsResult;
+    if (error || balanceResult.error || accountResult.error) {
+      logDatabaseError("deposit history lookup", error || balanceResult.error || accountResult.error);
       safeError(res, 503, "Deposit history is unavailable.");
       return;
     }
@@ -981,6 +990,7 @@ router.get(
       limit,
       offset,
       walletBalanceKes: Number(balanceResult.data || 0),
+      tradingBalanceUsd: Number(accountResult.data?.balance || 0),
       depositAvailable: Boolean(getPaymentConfig()),
     });
   }),

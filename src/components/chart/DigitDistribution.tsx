@@ -30,7 +30,7 @@ export const DigitDistribution: React.FC<{ compact?: boolean }> = ({ compact = f
     tradingMode,
   } = useTrading();
 
-  const activeDigit = latestTick?.lastDigit ?? null;
+  const activeDigit = latestTick?.source === "live" ? latestTick.lastDigit : null;
   const selectable = contractCategory === "match_differ" || contractCategory === "over_under";
   const isTrading = openPositions.length > 0 || autoBotRunning;
 
@@ -51,13 +51,17 @@ export const DigitDistribution: React.FC<{ compact?: boolean }> = ({ compact = f
 
   return (
     <div
-      aria-label="Last digit distribution statistics"
+      aria-label="Live tick last digit distribution statistics"
       className={`w-full ${
         compact
           ? "px-1.5 py-2 bg-[var(--bg-secondary)] border-y border-[var(--border-subtle)]"
           : "px-3 py-2.5 bg-[var(--bg-secondary)]/85 border-t border-[var(--border-subtle)]"
       }`}
     >
+      <div className="flex items-center justify-between max-w-[680px] mx-auto mb-1 text-[9px] uppercase tracking-wide text-[var(--text-muted)]">
+        <span>Live tick distribution</span>
+        <span>{digitStats.reduce((total, stat) => total + stat.count, 0)} ticks</span>
+      </div>
       <div className="grid grid-cols-10 gap-1 sm:gap-2 max-w-[680px] mx-auto items-center">
         {digitStats.map((stat) => {
           const isCurrent = activeDigit === stat.digit;

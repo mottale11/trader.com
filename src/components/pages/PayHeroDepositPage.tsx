@@ -44,6 +44,7 @@ interface DepositData {
   deposits: Deposit[];
   total: number;
   walletBalanceKes: number;
+  tradingBalanceUsd: number;
   depositAvailable: boolean;
 }
 
@@ -52,6 +53,8 @@ interface DepositConfig {
   minimumKes: number | null;
   maximumKes: number | null;
   walletBalanceKes: number;
+  tradingBalanceUsd: number;
+  conversionRateKesPerUsd: number;
   currency: "KES";
 }
 
@@ -99,7 +102,11 @@ export const PayHeroDepositPage: React.FC = () => {
       backendRequest<DepositConfig>("/api/v1/deposits/config"),
       backendRequest<DepositData>("/api/v1/deposits?limit=10"),
     ]);
-    setConfig(nextConfig);
+    setConfig({
+      ...nextConfig,
+      walletBalanceKes: history.walletBalanceKes,
+      tradingBalanceUsd: history.tradingBalanceUsd,
+    });
     setDeposits(history.deposits);
     setActiveDeposit((current) => {
       if (current) {
@@ -150,7 +157,11 @@ export const PayHeroDepositPage: React.FC = () => {
       if (response.deposit.status === "COMPLETED") {
         const refreshed = await backendRequest<DepositData>("/api/v1/deposits?limit=10");
         setConfig((previous) =>
-          previous ? { ...previous, walletBalanceKes: refreshed.walletBalanceKes } : previous,
+          previous ? {
+            ...previous,
+            walletBalanceKes: refreshed.walletBalanceKes,
+            tradingBalanceUsd: refreshed.tradingBalanceUsd,
+          } : previous,
         );
         setDeposits(refreshed.deposits);
       }
@@ -194,7 +205,11 @@ export const PayHeroDepositPage: React.FC = () => {
             const refreshed = await backendRequest<DepositData>("/api/v1/deposits?limit=10");
             if (!cancelled) {
               setConfig((previous) =>
-                previous ? { ...previous, walletBalanceKes: refreshed.walletBalanceKes } : previous,
+                previous ? {
+                  ...previous,
+                  walletBalanceKes: refreshed.walletBalanceKes,
+                  tradingBalanceUsd: refreshed.tradingBalanceUsd,
+                } : previous,
               );
               setDeposits(refreshed.deposits);
             }
@@ -293,7 +308,7 @@ export const PayHeroDepositPage: React.FC = () => {
               <div>
                 <h1 className="text-[22px] font-bold text-[var(--text-primary)]">M-Pesa Deposit · PayHero</h1>
                 <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
-                  Deposits are held in a separate KES wallet and are not converted to your USD trading account.
+                  Verified gross deposits convert at {config?.conversionRateKesPerUsd ?? 125} KES/USD. PayHero fees are recorded separately.
                 </p>
               </div>
             </div>
@@ -308,7 +323,8 @@ export const PayHeroDepositPage: React.FC = () => {
           </button>
         </header>
 
-        <div className="flex items-center justify-between rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex items-center justify-between rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
           <div className="flex items-center gap-3">
             <span className="grid h-10 w-10 place-items-center rounded-lg bg-[var(--gold-tint)] text-[var(--gold-primary)]">
               <Wallet className="h-5 w-5" />
@@ -316,11 +332,26 @@ export const PayHeroDepositPage: React.FC = () => {
             <div>
               <div className="text-[12px] text-[var(--text-muted)]">KES wallet balance</div>
               <div className="font-mono-num text-[22px] font-bold text-[var(--text-primary)]">
-                KES {(config?.walletBalanceKes ?? 0).toLocaleString("en-KE")}
+                KES {(config?.walletBalanceKes ?? 0).toLocaleString("en-KE", { maximumFractionDigits: 2 })}
               </div>
             </div>
           </div>
-          <span className="text-[11px] text-[var(--text-muted)]">Only verified payments are credited</span>
+          <span className="text-right text-[11px] text-[var(--text-muted)]">Unconverted rounding remainder</span>
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 place-items-center rounded-lg bg-[var(--gold-tint)] text-[var(--gold-primary)]">
+                <Wallet className="h-5 w-5" />
+              </span>
+              <div>
+                <div className="text-[12px] text-[var(--text-muted)]">USD trading balance</div>
+                <div className="font-mono-num text-[22px] font-bold text-[var(--text-primary)]">
+                  ${(config?.tradingBalanceUsd ?? 0).toFixed(2)}
+                </div>
+              </div>
+            </div>
+            <span className="text-right text-[11px] text-[var(--text-muted)]">Credited after verification</span>
+          </div>
         </div>
 
         {!config?.available && (

@@ -175,7 +175,7 @@ export const TradersHubPage: React.FC = () => {
                           {inst.category}
                         </td>
                         <td className="py-3 px-4 text-right font-mono-num font-semibold text-[var(--text-primary)] whitespace-nowrap">
-                          {last ? last.formatted : inst.basePrice.toFixed(inst.decimals)}
+                          {last ? last.formatted : "—"}
                         </td>
                         <td className="py-3 px-4 text-right font-mono-num whitespace-nowrap">
                           <span

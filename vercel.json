@@ -1,0 +1,19 @@
+{
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/admin/markets", "destination": "/" },
+    { "source": "/admin/markets/", "destination": "/" },
+    { "source": "/admin/deposits", "destination": "/" },
+    { "source": "/admin/deposits/", "destination": "/" },
+    { "source": "/login", "destination": "/" },
+    { "source": "/login/", "destination": "/" },
+    { "source": "/signup", "destination": "/" },
+    { "source": "/signup/", "destination": "/" },
+    { "source": "/terms", "destination": "/" },
+    { "source": "/terms/", "destination": "/" },
+    { "source": "/privacy", "destination": "/" },
+    { "source": "/privacy/", "destination": "/" }
+  ]
+}
