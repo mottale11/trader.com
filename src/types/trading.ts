@@ -31,7 +31,7 @@ export type StakeBasis = "stake" | "payout";
 
 export type AccountType = "demo" | "real";
 
-export type PlatformMode = "PalOption Trader" | "PalOption Bot" | "SmartTrader";
+export type PlatformMode = "PalOption Trader";
 
 export type ChartStyle = "area" | "line" | "candle";
 

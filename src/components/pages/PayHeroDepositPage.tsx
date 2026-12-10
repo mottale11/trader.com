@@ -1,0 +1,498 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Clock3,
+  LoaderCircle,
+  RefreshCw,
+  Smartphone,
+  Wallet,
+} from "lucide-react";
+import { backendRequest, BackendApiError } from "../../lib/backendApi";
+import { useTrading } from "../../context/TradingContext";
+import { MpesaLogo } from "../ui/PaymentLogos";
+
+type DepositStatus =
+  | "INITIATED"
+  | "AWAITING_PAYMENT"
+  | "VERIFYING"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLED"
+  | "EXPIRED"
+  | "RECONCILIATION_REQUIRED";
+
+interface Deposit {
+  id: string;
+  amountKes: number;
+  currency: "KES";
+  phoneNumber: string | null;
+  providerReference: string | null;
+  checkoutRequestId: string | null;
+  mpesaReceiptNumber: string | null;
+  externalReference?: string;
+  providerStatus: string;
+  status: DepositStatus;
+  providerFeeKes: number | null;
+  creditedAt: string | null;
+  failureReason: string | null;
+  createdAt: string;
+}
+
+interface DepositData {
+  deposits: Deposit[];
+  total: number;
+  walletBalanceKes: number;
+  depositAvailable: boolean;
+}
+
+interface DepositConfig {
+  available: boolean;
+  minimumKes: number | null;
+  maximumKes: number | null;
+  walletBalanceKes: number;
+  currency: "KES";
+}
+
+const isFinalStatus = (status: DepositStatus) =>
+  ["COMPLETED", "FAILED", "CANCELLED", "EXPIRED"].includes(status);
+
+const statusLabel: Record<DepositStatus, string> = {
+  INITIATED: "Starting payment",
+  AWAITING_PAYMENT: "Awaiting M-Pesa payment",
+  VERIFYING: "Verifying with PayHero",
+  COMPLETED: "Completed",
+  FAILED: "Failed",
+  CANCELLED: "Cancelled",
+  EXPIRED: "Expired",
+  RECONCILIATION_REQUIRED: "Needs review",
+};
+
+const statusStyle: Record<DepositStatus, string> = {
+  INITIATED: "text-[var(--warning)]",
+  AWAITING_PAYMENT: "text-[var(--warning)]",
+  VERIFYING: "text-[var(--warning)]",
+  COMPLETED: "text-[var(--success)]",
+  FAILED: "text-[var(--danger)]",
+  CANCELLED: "text-[var(--text-muted)]",
+  EXPIRED: "text-[var(--text-muted)]",
+  RECONCILIATION_REQUIRED: "text-[var(--danger)]",
+};
+
+export const PayHeroDepositPage: React.FC = () => {
+  const { setActivePage } = useTrading();
+  const [config, setConfig] = useState<DepositConfig | null>(null);
+  const [deposits, setDeposits] = useState<Deposit[]>([]);
+  const [activeDeposit, setActiveDeposit] = useState<Deposit | null>(null);
+  const [amount, setAmount] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const idempotencyKey = useRef<string | null>(null);
+  const activeDepositRef = useRef<Deposit | null>(null);
+
+  const loadData = useCallback(async () => {
+    const [nextConfig, history] = await Promise.all([
+      backendRequest<DepositConfig>("/api/v1/deposits/config"),
+      backendRequest<DepositData>("/api/v1/deposits?limit=10"),
+    ]);
+    setConfig(nextConfig);
+    setDeposits(history.deposits);
+    setActiveDeposit((current) => {
+      if (current) {
+        const refreshed = history.deposits.find((deposit) => deposit.id === current.id);
+        if (refreshed) return refreshed;
+      }
+      return history.deposits.find((deposit) => !isFinalStatus(deposit.status)) ?? null;
+    });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void loadData()
+      .catch((loadError: unknown) => {
+        if (active) {
+          setError(loadError instanceof Error ? loadError.message : "Deposit information could not be loaded.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadData]);
+
+  useEffect(() => {
+    activeDepositRef.current = activeDeposit;
+    if (activeDeposit && isFinalStatus(activeDeposit.status)) {
+      idempotencyKey.current = null;
+    }
+  }, [activeDeposit]);
+
+  const checkActiveStatus = useCallback(async () => {
+    const current = activeDepositRef.current;
+    if (!current || isFinalStatus(current.status)) return;
+    setCheckingStatus(true);
+    try {
+      const response = await backendRequest<{ deposit: Deposit }>(
+        `/api/v1/deposits/${encodeURIComponent(current.id)}`,
+      );
+      setActiveDeposit(response.deposit);
+      setDeposits((previous) =>
+        previous.map((deposit) =>
+          deposit.id === response.deposit.id ? response.deposit : deposit,
+        ),
+      );
+      if (response.deposit.status === "COMPLETED") {
+        const refreshed = await backendRequest<DepositData>("/api/v1/deposits?limit=10");
+        setConfig((previous) =>
+          previous ? { ...previous, walletBalanceKes: refreshed.walletBalanceKes } : previous,
+        );
+        setDeposits(refreshed.deposits);
+      }
+    } catch {
+      setError("Could not refresh payment status. Your payment has not been declared successful.");
+    } finally {
+      setCheckingStatus(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      !activeDeposit ||
+      isFinalStatus(activeDeposit.status) ||
+      activeDeposit.status === "RECONCILIATION_REQUIRED"
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      const current = activeDepositRef.current;
+      if (
+        !current ||
+        isFinalStatus(current.status) ||
+        current.status === "RECONCILIATION_REQUIRED"
+      ) {
+        return;
+      }
+      try {
+        const response = await backendRequest<{ deposit: Deposit }>(
+          `/api/v1/deposits/${encodeURIComponent(current.id)}`,
+        );
+        if (!cancelled) {
+          setActiveDeposit(response.deposit);
+          setDeposits((previous) =>
+            previous.map((deposit) =>
+              deposit.id === response.deposit.id ? response.deposit : deposit,
+            ),
+          );
+          if (response.deposit.status === "COMPLETED") {
+            const refreshed = await backendRequest<DepositData>("/api/v1/deposits?limit=10");
+            if (!cancelled) {
+              setConfig((previous) =>
+                previous ? { ...previous, walletBalanceKes: refreshed.walletBalanceKes } : previous,
+              );
+              setDeposits(refreshed.deposits);
+            }
+          }
+        }
+      } catch {
+        if (!cancelled) setError("Could not refresh payment status. Your payment has not been declared successful.");
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeDeposit?.id, activeDeposit?.status]);
+
+  const submitDeposit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (submitting || !config?.available) return;
+    const numericAmount = Number(amount);
+    if (!Number.isSafeInteger(numericAmount)) {
+      setError("Enter a whole amount in Kenyan shillings.");
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+    idempotencyKey.current ||= crypto.randomUUID();
+    try {
+      const response = await backendRequest<{ deposit: Deposit; message?: string; error?: string }>(
+        "/api/v1/deposits/payhero/stk-push",
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": idempotencyKey.current },
+          body: JSON.stringify({ amount: numericAmount, phoneNumber }),
+        },
+      );
+      setActiveDeposit(response.deposit);
+      setDeposits((previous) => [
+        response.deposit,
+        ...previous.filter((deposit) => deposit.id !== response.deposit.id),
+      ]);
+      setError(response.error ?? null);
+    } catch (submitError: unknown) {
+      if (
+        submitError instanceof BackendApiError &&
+        [400, 409, 429].includes(submitError.status)
+      ) {
+        idempotencyKey.current = null;
+      }
+      setError(
+        submitError instanceof Error
+          ? submitError.message
+          : "The deposit request could not be completed.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const refresh = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      await loadData();
+    } catch (refreshError: unknown) {
+      setError(refreshError instanceof Error ? refreshError.message : "Deposit information could not be refreshed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (loading && !config) {
+    return (
+      <div className="flex-1 grid place-items-center text-[var(--text-secondary)]">
+        <LoaderCircle className="h-5 w-5 animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto thin-scrollbar p-4 sm:p-6 lg:p-8 pb-24 md:pb-8">
+      <div className="max-w-4xl mx-auto space-y-5">
+        <header className="flex items-start justify-between gap-3">
+          <div>
+            <button
+              type="button"
+              onClick={() => setActivePage("trade")}
+              className="mb-2 inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--gold-primary)]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Trading Terminal
+            </button>
+            <div className="flex items-center gap-3">
+              <MpesaLogo className="h-9 w-9 rounded-lg border border-[var(--border-main)]" />
+              <div>
+                <h1 className="text-[22px] font-bold text-[var(--text-primary)]">M-Pesa Deposit · PayHero</h1>
+                <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
+                  Deposits are held in a separate KES wallet and are not converted to your USD trading account.
+                </p>
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            aria-label="Refresh deposits"
+            className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--border-main)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        </header>
+
+        <div className="flex items-center justify-between rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
+          <div className="flex items-center gap-3">
+            <span className="grid h-10 w-10 place-items-center rounded-lg bg-[var(--gold-tint)] text-[var(--gold-primary)]">
+              <Wallet className="h-5 w-5" />
+            </span>
+            <div>
+              <div className="text-[12px] text-[var(--text-muted)]">KES wallet balance</div>
+              <div className="font-mono-num text-[22px] font-bold text-[var(--text-primary)]">
+                KES {(config?.walletBalanceKes ?? 0).toLocaleString("en-KE")}
+              </div>
+            </div>
+          </div>
+          <span className="text-[11px] text-[var(--text-muted)]">Only verified payments are credited</span>
+        </div>
+
+        {!config?.available && (
+          <div role="status" className="rounded-xl border border-[var(--warning)]/30 bg-[var(--warning)]/10 p-4 text-[13px] text-[var(--warning)]">
+            PayHero deposits are disabled until the database migration and server-side provider configuration are complete.
+          </div>
+        )}
+
+        {error && (
+          <div role="alert" className="flex gap-2 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] p-3.5 text-[13px] text-[var(--danger)]">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <form
+          onSubmit={(event) => void submitDeposit(event)}
+          className="space-y-4 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 sm:p-5"
+        >
+          <div>
+            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">Request an STK Push</h2>
+            <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
+              Enter the KES amount and Kenyan M-Pesa number. We will not mark the deposit complete from the prompt response alone.
+            </p>
+          </div>
+          <label className="block space-y-1.5">
+            <span className="text-[12px] font-medium text-[var(--text-secondary)]">Amount (KES)</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={config?.minimumKes ?? undefined}
+              max={config?.maximumKes ?? undefined}
+              step="1"
+              required
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+              className="h-11 w-full rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] px-3 text-[14px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--gold-primary)]"
+              placeholder={
+                config?.minimumKes && config.maximumKes
+                  ? `KES ${config.minimumKes} – ${config.maximumKes}`
+                  : "Whole amount in KES"
+              }
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {[100, 500, 1000, 2500, 5000]
+              .filter(
+                (preset) =>
+                  (!config?.minimumKes || preset >= config.minimumKes) &&
+                  (!config?.maximumKes || preset <= config.maximumKes),
+              )
+              .map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setAmount(String(preset))}
+                  className={`rounded-lg border px-3 py-1.5 font-mono-num text-[12px] font-semibold transition-colors ${
+                    amount === String(preset)
+                      ? "border-[var(--gold-primary)] bg-[var(--gold-tint)] text-[var(--gold-primary)]"
+                      : "border-[var(--border-main)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  KES {preset.toLocaleString("en-KE")}
+                </button>
+              ))}
+          </div>
+          <label className="block space-y-1.5">
+            <span className="text-[12px] font-medium text-[var(--text-secondary)]">M-Pesa phone number</span>
+            <input
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              required
+              value={phoneNumber}
+              onChange={(event) => setPhoneNumber(event.target.value)}
+              className="h-11 w-full rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] px-3 text-[14px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--gold-primary)]"
+              placeholder="0712345678 or +254712345678"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={!config?.available || submitting || Boolean(activeDeposit && !isFinalStatus(activeDeposit.status))}
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[var(--gold-primary)] px-4 text-[13px] font-bold text-[#111318] hover:bg-[var(--gold-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {submitting ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Smartphone className="h-4 w-4" />}
+            Send M-Pesa prompt
+          </button>
+          <p className="text-[11px] leading-5 text-[var(--text-muted)]">
+            Your wallet is credited only after PayHero status verification and an atomic ledger posting. Never share your M-Pesa PIN.
+          </p>
+        </form>
+
+        {activeDeposit && (
+          <section aria-live="polite" className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
+            <div className="flex items-start gap-3">
+              {activeDeposit.status === "COMPLETED" ? (
+                <CheckCircle2 className="mt-0.5 h-5 w-5 text-[var(--success)]" />
+              ) : activeDeposit.status === "RECONCILIATION_REQUIRED" ? (
+                <AlertTriangle className="mt-0.5 h-5 w-5 text-[var(--danger)]" />
+              ) : (
+                <Clock3 className="mt-0.5 h-5 w-5 text-[var(--warning)]" />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    KES {activeDeposit.amountKes.toLocaleString("en-KE")} ·{" "}
+                    <span className={statusStyle[activeDeposit.status]}>
+                      {statusLabel[activeDeposit.status]}
+                    </span>
+                  </h2>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    {new Date(activeDeposit.createdAt).toLocaleString()}
+                  </span>
+                </div>
+                <p className="mt-1 text-[12px] leading-5 text-[var(--text-secondary)]">
+                  {activeDeposit.status === "AWAITING_PAYMENT"
+                    ? "Check your phone and enter your M-Pesa PIN. This request is pending; it is not yet a completed deposit."
+                    : activeDeposit.status === "COMPLETED"
+                      ? `Verified and credited${activeDeposit.mpesaReceiptNumber ? ` · M-Pesa Receipt ${activeDeposit.mpesaReceiptNumber}` : ""}.`
+                      : activeDeposit.status === "RECONCILIATION_REQUIRED"
+                        ? "The payment could not be independently confirmed. No wallet credit was made. Do not retry this payment; contact support for reconciliation."
+                        : activeDeposit.failureReason || "Checking the provider status. Your wallet is not credited until verification completes."}
+                </p>
+                {(activeDeposit.providerReference || activeDeposit.externalReference) && (
+                  <p className="mt-1 font-mono-num text-[11px] text-[var(--text-muted)]">
+                    Ref: {activeDeposit.providerReference || activeDeposit.externalReference}
+                  </p>
+                )}
+                {!isFinalStatus(activeDeposit.status) && (
+                  <button
+                    type="button"
+                    disabled={checkingStatus}
+                    onClick={() => void checkActiveStatus()}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--gold-primary)] disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${checkingStatus ? "animate-spin" : ""}`} />
+                    {checkingStatus ? "Checking PayHero…" : "Check status now"}
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+
+        <section className="overflow-hidden rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)]">
+          <div className="border-b border-[var(--border-main)] px-4 py-3">
+            <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">Recent M-Pesa deposits</h2>
+          </div>
+          {deposits.length === 0 ? (
+            <p className="p-4 text-[13px] text-[var(--text-muted)]">No deposit requests yet.</p>
+          ) : (
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {deposits.map((deposit) => (
+                <div key={deposit.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                  <div>
+                    <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                      KES {deposit.amountKes.toLocaleString("en-KE")}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {new Date(deposit.createdAt).toLocaleString()}
+                      {deposit.mpesaReceiptNumber ? ` · Receipt ${deposit.mpesaReceiptNumber}` : ""}
+                    </div>
+                  </div>
+                  <span className={`text-[12px] font-semibold ${statusStyle[deposit.status]}`}>
+                    {statusLabel[deposit.status]}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};

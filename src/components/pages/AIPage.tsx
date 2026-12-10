@@ -156,8 +156,6 @@ export const AIPage: React.FC = () => {
     selectInstrument,
     setContractCategory,
     setBarrierDigit,
-    setTradingMode,
-    setAutoDirection,
     setActivePage,
     setMobileTab,
     pushToast,
@@ -244,8 +242,6 @@ export const AIPage: React.FC = () => {
     if (scanResult.barrierDigit !== undefined) {
       setBarrierDigit(scanResult.barrierDigit);
     }
-    setTradingMode("AUTO");
-    setAutoDirection(scanResult.direction);
     pushToast({
       title: `Loaded ${scanResult.instrumentName}`,
       description: `${scanResult.categoryLabel} · ${scanResult.predictionLabel} (${scanResult.quality.toFixed(2)}% Quality)`,
@@ -285,10 +281,10 @@ export const AIPage: React.FC = () => {
         <div className="p-4 sm:p-5 space-y-3.5">
           {/* Scanner Description */}
           <div className="p-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-            Pick the market category you want to scan. The deep scanner walks every{" "}
+            This scanner currently uses simulated preview prices, not a live feed. Its results are informational only and cannot place orders. Choose a contract category to scan the displayed{" "}
             <strong className="font-semibold text-[var(--text-primary)]">volatility</strong> /{" "}
             <strong className="font-semibold text-[var(--text-primary)]">synthetic</strong> index
-            and surfaces the best entry point for that category based on historical tick patterns.
+            previews.
           </div>
 
           {/* Market Category Dropdown */}
@@ -344,7 +340,7 @@ export const AIPage: React.FC = () => {
 
               <div>
                 <div className="text-[12px] font-medium text-[var(--text-secondary)] mb-1.5">
-                  Prediction (auto)
+                  Suggested direction (preview only)
                 </div>
                 <div className="h-11 px-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] flex items-center text-[14px] font-semibold text-[var(--text-primary)]">
                   {scanResult.predictionLabel}

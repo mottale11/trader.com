@@ -6,7 +6,6 @@ import {
   Plus,
   Square,
   Target,
-  Zap,
 } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
 import { ContractCategory, ContractDirection } from "../../types/trading";
@@ -19,23 +18,14 @@ export const MobileTradingView: React.FC = () => {
     contractCategory,
     setContractCategory,
     tradingMode,
-    setTradingMode,
     stakeBasis,
     setStakeBasis,
     stakeAmount,
     setStakeAmount,
     barrierDigit,
     setBarrierDigit,
-    targetProfit,
-    setTargetProfit,
-    stopLoss,
-    setStopLoss,
-    multiplier,
-    setMultiplier,
     autoBotRunning,
     autoDirection,
-    startAutoBot,
-    stopAutoBot,
     getQuoteForDirection,
     placeTrade,
     sessionStats,
@@ -61,15 +51,7 @@ export const MobileTradingView: React.FC = () => {
   const rightQuote = getQuoteForDirection(rightDir);
 
   const handleAction = (dir: ContractDirection) => {
-    if (tradingMode === "AUTO") {
-      if (autoBotRunning && autoDirection === dir) {
-        stopAutoBot();
-      } else {
-        startAutoBot(dir);
-      }
-    } else {
-      placeTrade(dir);
-    }
+    placeTrade(dir);
   };
 
   return (
@@ -123,25 +105,8 @@ export const MobileTradingView: React.FC = () => {
 
       {/* Mobile Trading Controls */}
       <div className="px-3 pt-3 space-y-2.5">
-        {/* AUTO / MANUAL Toggle */}
-        <div className="grid grid-cols-2 p-1 rounded-xl bg-[var(--bg-input)] border border-[var(--border-main)]">
-          {(["AUTO", "MANUAL"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => {
-                setTradingMode(mode);
-                if (mode === "MANUAL" && autoBotRunning) stopAutoBot();
-              }}
-              className={`h-9 rounded-lg text-[12px] font-bold transition-colors ${
-                tradingMode === mode
-                  ? "bg-[var(--gold-primary)] text-[#111318]"
-                  : "text-[var(--text-secondary)]"
-              }`}
-            >
-              {mode}
-            </button>
-          ))}
+        <div role="status" className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] p-2.5 text-[11px] leading-5 text-[var(--danger)]">
+          Market quotes are simulated previews. Order entry is disabled until a verified broker and live feed are connected.
         </div>
 
         {/* Barrier Digit Selector when Match/Differ or Over/Under */}
@@ -247,57 +212,6 @@ export const MobileTradingView: React.FC = () => {
           ))}
         </div>
 
-        {/* 3-Column Risk Management Cards */}
-        <div className="grid grid-cols-3 gap-1.5">
-          <div className="p-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
-            <label className="block text-[9px] font-bold text-[var(--success)] truncate">
-              {t.targetProfit}
-            </label>
-            <div className="flex items-center gap-0.5 font-mono-num mt-0.5">
-              <span className="text-[11px] text-[var(--text-muted)]">$</span>
-              <input
-                type="number"
-                value={targetProfit}
-                onChange={(e) => setTargetProfit(Math.max(1, Number(e.target.value)))}
-                className="w-full bg-transparent text-[13px] font-bold text-[var(--text-primary)] focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="p-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
-            <label className="block text-[9px] font-bold text-[var(--danger)] truncate">
-              {t.stopLoss}
-            </label>
-            <div className="flex items-center gap-0.5 font-mono-num mt-0.5">
-              <span className="text-[11px] text-[var(--text-muted)]">$</span>
-              <input
-                type="number"
-                value={stopLoss}
-                onChange={(e) => setStopLoss(Math.max(1, Number(e.target.value)))}
-                className="w-full bg-transparent text-[13px] font-bold text-[var(--text-primary)] focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="p-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
-            <label className="block text-[9px] font-bold text-[var(--gold-primary)] truncate">
-              {t.multiplier}
-            </label>
-            <div className="flex items-center gap-0.5 font-mono-num mt-0.5">
-              <span className="text-[11px] text-[var(--text-muted)]">x</span>
-              <input
-                type="number"
-                step="0.1"
-                value={multiplier}
-                onChange={(e) =>
-                  setMultiplier(Math.max(1, Math.min(10, Number(e.target.value))))
-                }
-                className="w-full bg-transparent text-[13px] font-bold text-[var(--text-primary)] focus:outline-none"
-              />
-            </div>
-          </div>
-        </div>
-
         {/* Last Session Summary Strip */}
         <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-mono-num">
           <span className="text-[var(--text-muted)]">
@@ -311,24 +225,6 @@ export const MobileTradingView: React.FC = () => {
             {sessionStats.netPL >= 0 ? "+" : "-"}${Math.abs(sessionStats.netPL).toFixed(2)}
           </span>
         </div>
-
-        {/* Active Auto Banner */}
-        {tradingMode === "AUTO" && autoBotRunning && (
-          <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--gold-tint)] border border-[var(--gold-primary)]">
-            <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[var(--text-primary)]">
-              <Zap className="w-3.5 h-3.5 text-[var(--gold-primary)]" />
-              Auto {autoDirection} Active
-            </span>
-            <button
-              type="button"
-              onClick={stopAutoBot}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--danger)] text-white text-[11px] font-semibold"
-            >
-              <Square className="w-3 h-3 fill-current" />
-              Stop
-            </button>
-          </div>
-        )}
 
         {/* Dual Side-by-Side Execution Buttons */}
         {(() => {

@@ -1,8 +1,9 @@
-import "dotenv/config";
+import "./src/server/loadEnv";
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { payHeroRouter, startPayHeroReconciler } from "./src/server/payhero";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,6 +12,7 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: "1mb" }));
+app.use(payHeroRouter);
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -99,6 +101,7 @@ async function startServer() {
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`PalOption server listening on port ${PORT}`);
+    startPayHeroReconciler();
   });
 }
 

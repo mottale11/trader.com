@@ -9,7 +9,6 @@ import {
   Square,
   Target,
   Triangle,
-  Zap,
 } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
 import { ContractCategory, ContractDirection } from "../../types/trading";
@@ -19,7 +18,6 @@ const PRESETS = [1, 5, 10, 25, 50, 100];
 export const ExecutionPanel: React.FC = () => {
   const {
     tradingMode,
-    setTradingMode,
     contractCategory,
     setContractCategory,
     stakeBasis,
@@ -30,16 +28,8 @@ export const ExecutionPanel: React.FC = () => {
     setBarrierDigit,
     ticksDuration,
     setTicksDuration,
-    targetProfit,
-    setTargetProfit,
-    stopLoss,
-    setStopLoss,
-    multiplier,
-    setMultiplier,
     autoBotRunning,
     autoDirection,
-    startAutoBot,
-    stopAutoBot,
     getQuoteForDirection,
     placeTrade,
     sessionStats,
@@ -47,15 +37,7 @@ export const ExecutionPanel: React.FC = () => {
   } = useTrading();
 
   const handleAction = (dir: ContractDirection) => {
-    if (tradingMode === "AUTO") {
-      if (autoBotRunning && autoDirection === dir) {
-        stopAutoBot();
-      } else {
-        startAutoBot(dir);
-      }
-    } else {
-      placeTrade(dir);
-    }
+    placeTrade(dir);
   };
 
   const adjustStake = (delta: number) => {
@@ -88,27 +70,8 @@ export const ExecutionPanel: React.FC = () => {
       className="hidden md:flex flex-col w-[308px] lg:w-[330px] bg-[var(--bg-secondary)] border-l border-[var(--border-main)] shrink-0 min-h-0"
     >
       <div className="flex-1 overflow-y-auto thin-scrollbar p-3.5 space-y-3">
-        {/* AUTO / MANUAL Segmented Mode */}
-        <div className="grid grid-cols-2 p-1 rounded-xl bg-[var(--bg-input)] border border-[var(--border-main)]">
-          {(["AUTO", "MANUAL"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => {
-                setTradingMode(mode);
-                if (mode === "MANUAL" && autoBotRunning) {
-                  stopAutoBot();
-                }
-              }}
-              className={`h-8 rounded-lg text-[12px] font-bold tracking-wide transition-colors ${
-                tradingMode === mode
-                  ? "bg-[var(--gold-primary)] text-[#111318]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {mode}
-            </button>
-          ))}
+        <div role="status" className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] p-2.5 text-[11px] leading-5 text-[var(--danger)]">
+          Market quotes are simulated previews. Order entry is disabled until a verified broker and live feed are connected.
         </div>
 
         {/* Contract Category Tabs */}
@@ -288,61 +251,6 @@ export const ExecutionPanel: React.FC = () => {
           </div>
         </div>
 
-        {/* Risk Management Cards: Target Profit, Stop Loss, Multiplier */}
-        <div className="grid grid-cols-3 gap-2">
-          <div className="p-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
-            <label className="block text-[10px] font-semibold text-[var(--success)] mb-1 truncate">
-              {t.targetProfit}
-            </label>
-            <div className="flex items-center gap-1 font-mono-num">
-              <span className="text-[12px] text-[var(--text-muted)]">$</span>
-              <input
-                type="number"
-                min="1"
-                value={targetProfit}
-                onChange={(e) => setTargetProfit(Math.max(1, Number(e.target.value)))}
-                className="w-full bg-transparent text-[13px] font-bold text-[var(--text-primary)] focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="p-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
-            <label className="block text-[10px] font-semibold text-[var(--danger)] mb-1 truncate">
-              {t.stopLoss}
-            </label>
-            <div className="flex items-center gap-1 font-mono-num">
-              <span className="text-[12px] text-[var(--text-muted)]">$</span>
-              <input
-                type="number"
-                min="1"
-                value={stopLoss}
-                onChange={(e) => setStopLoss(Math.max(1, Number(e.target.value)))}
-                className="w-full bg-transparent text-[13px] font-bold text-[var(--text-primary)] focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="p-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
-            <label className="block text-[10px] font-semibold text-[var(--gold-primary)] mb-1 truncate">
-              {t.multiplier}
-            </label>
-            <div className="flex items-center gap-1 font-mono-num">
-              <span className="text-[12px] text-[var(--text-muted)]">x</span>
-              <input
-                type="number"
-                step="0.1"
-                min="1"
-                max="10"
-                value={multiplier}
-                onChange={(e) =>
-                  setMultiplier(Math.max(1, Math.min(10, Number(e.target.value))))
-                }
-                className="w-full bg-transparent text-[13px] font-bold text-[var(--text-primary)] focus:outline-none"
-              />
-            </div>
-          </div>
-        </div>
-
         {/* Last Session Strip */}
         <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-mono-num">
           <span className="text-[var(--text-muted)]">
@@ -357,30 +265,6 @@ export const ExecutionPanel: React.FC = () => {
           </span>
         </div>
 
-        {/* Active Auto Bot Status Banner */}
-        {tradingMode === "AUTO" && autoBotRunning && (
-          <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--gold-tint)] border border-[var(--gold-primary)]">
-            <div className="flex items-center gap-2">
-              <Zap className="w-4 h-4 text-[var(--gold-primary)]" />
-              <div>
-                <div className="text-[12px] font-bold text-[var(--text-primary)]">
-                  Auto Running · {autoDirection}
-                </div>
-                <div className="text-[10px] text-[var(--text-secondary)]">
-                  Martingale x{multiplier} active
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={stopAutoBot}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--danger)] text-white text-[11px] font-semibold"
-            >
-              <Square className="w-3 h-3 fill-current" />
-              <span>Stop</span>
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Pinned Execution Buttons Footer */}

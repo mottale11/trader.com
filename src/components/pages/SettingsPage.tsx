@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { ArrowLeft, CheckCircle2, KeyRound, Shield, Sliders, User } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
 import { LanguageCode } from "../../types/trading";
+import { requireSupabase } from "../../lib/supabase";
 
 type SettingsTab = "personal" | "security" | "verification" | "preferences";
 
@@ -25,19 +26,42 @@ export const SettingsPage: React.FC = () => {
   const [country, setCountry] = useState(user.country);
   const [phone, setPhone] = useState(user.phone);
 
-  const handleSavePersonal = (e: React.FormEvent) => {
+  const handleSavePersonal = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parts = email.split("@");
-    const masked =
-      parts.length === 2
-        ? `${parts[0].slice(0, 2)}***${parts[0].slice(-2)}@${parts[1]}`
-        : user.maskedEmail;
-    updateUser({ name, email, maskedEmail: masked, country, phone });
-    pushToast({
-      title: "Profile Updated",
-      description: "Personal account details have been saved.",
-      variant: "success",
-    });
+    try {
+      await updateUser({ name, email, country, phone });
+      pushToast({
+        title: "Profile Updated",
+        description: "Profile details saved. Email changes may require confirmation.",
+        variant: "success",
+      });
+    } catch (error) {
+      pushToast({
+        title: "Profile update failed",
+        description: error instanceof Error ? error.message : "The profile could not be updated.",
+        variant: "danger",
+      });
+    }
+  };
+
+  const sendPasswordReset = async () => {
+    try {
+      const { error } = await requireSupabase().auth.resetPasswordForEmail(user.email, {
+        redirectTo: `${window.location.origin}/login`,
+      });
+      if (error) throw error;
+      pushToast({
+        title: "Password reset email sent",
+        description: `Check ${user.maskedEmail} for the password reset link.`,
+        variant: "success",
+      });
+    } catch (error) {
+      pushToast({
+        title: "Password reset failed",
+        description: error instanceof Error ? error.message : "Could not request a password reset.",
+        variant: "danger",
+      });
+    }
   };
 
   return (
@@ -169,53 +193,21 @@ export const SettingsPage: React.FC = () => {
                   Two-Factor Authentication (2FA)
                 </div>
                 <div className="text-[12px] text-[var(--text-secondary)]">
-                  Require authenticator code on login and withdrawals.
+                  Multi-factor enrollment is not configured for this project yet.
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  updateUser({ twoFactorEnabled: !user.twoFactorEnabled });
-                  pushToast({
-                    title: !user.twoFactorEnabled ? "2FA Enabled" : "2FA Disabled",
-                    variant: !user.twoFactorEnabled ? "success" : "info",
-                  });
-                }}
-                className={`px-3.5 py-1.5 rounded-lg text-[12px] font-semibold ${
-                  user.twoFactorEnabled
-                    ? "bg-[var(--success-bg)] text-[var(--success)] border border-[var(--success-border)]"
-                    : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-main)]"
-                }`}
-              >
-                {user.twoFactorEnabled ? "Enabled" : "Enable"}
-              </button>
+              <span className="px-3.5 py-1.5 rounded-lg text-[12px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-main)]">
+                Not configured
+              </span>
             </div>
 
             <div className="p-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] space-y-3">
               <div className="text-[14px] font-semibold text-[var(--text-primary)]">
-                Change Account Password
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="password"
-                  placeholder="Current password"
-                  className="h-10 px-3 rounded-lg bg-[var(--bg-card)] border border-[var(--border-main)] text-[13px] text-[var(--text-primary)]"
-                />
-                <input
-                  type="password"
-                  placeholder="New password"
-                  className="h-10 px-3 rounded-lg bg-[var(--bg-card)] border border-[var(--border-main)] text-[13px] text-[var(--text-primary)]"
-                />
+                Reset Account Password
               </div>
               <button
                 type="button"
-                onClick={() =>
-                  pushToast({
-                    title: "Password Reset Email Sent",
-                    description: `Verification link dispatched to ${user.maskedEmail}`,
-                    variant: "gold",
-                  })
-                }
+                onClick={() => void sendPasswordReset()}
                 className="px-4 h-9 rounded-lg border border-[var(--gold-border)] bg-[var(--gold-tint)] text-[var(--gold-primary)] text-[12px] font-semibold"
               >
                 Update Password
@@ -226,14 +218,14 @@ export const SettingsPage: React.FC = () => {
 
         {tab === "verification" && (
           <div className="p-5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-4">
-            <div className="flex items-center gap-3 p-4 rounded-xl bg-[var(--success-bg)] border border-[var(--success-border)]">
-              <CheckCircle2 className="w-5 h-5 text-[var(--success)] shrink-0" />
+            <div className="flex items-center gap-3 p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+              <Shield className="w-5 h-5 text-[var(--text-muted)] shrink-0" />
               <div>
                 <div className="text-[14px] font-bold text-[var(--text-primary)]">
-                  Identity & Address Verified
+                  Identity verification: {user.kycStatus}
                 </div>
                 <div className="text-[12px] text-[var(--text-secondary)]">
-                  Tier 2 KYC active — full Real account deposit and $25,000 daily withdrawal limits unlocked.
+                  A verification provider has not been configured. Real-money deposits, withdrawals, and trading remain unavailable.
                 </div>
               </div>
             </div>

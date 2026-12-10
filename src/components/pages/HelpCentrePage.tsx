@@ -4,25 +4,25 @@ import { useTrading } from "../../context/TradingContext";
 
 const FAQS = [
   {
-    q: "How do Even / Odd digit contracts settle?",
-    a: "Even/Odd contracts inspect the final decimal digit of the exit tick price after your chosen tick duration (1–5 ticks). Even wins on 0, 2, 4, 6, 8; Odd wins on 1, 3, 5, 7, 9.",
+    q: "How do contract types work?",
+    a: "Contract rules are displayed in the trading terminal. Order entry is disabled until a verified live market and broker provider are configured.",
   },
   {
-    q: "How does AUTO mode use Target Profit, Stop Loss, and Multiplier?",
-    a: "In AUTO mode, PalOption executes sequentially according to your selected direction. When a trade loses, the next stake multiplies by your Multiplier setting; on a win, it resets to your base stake. Execution halts automatically once Target Profit or Stop Loss is reached.",
+    q: "How do I place a trade?",
+    a: "Live order placement is temporarily unavailable while the broker and live market-data providers are being configured.",
   },
   {
-    q: "What is the difference between Match/Differ and Over/Under?",
-    a: "Match/Differ targets an exact final digit (0–9) for high-payout precision (890% on Match) or high-probability hedging (90% win rate on Differ). Over/Under compares the exit digit against your selected barrier (e.g., Over 4 wins on 5–9).",
+    q: "When will deposits and withdrawals be available?",
+    a: "Funding and withdrawal actions remain disabled until a verified payment provider is integrated.",
   },
   {
-    q: "How can I reset my Demo balance?",
-    a: "Open the account balance dropdown in the top header or visit Trader's Hub and click Reset Demo to restore your virtual balance to $10,000.00 USD.",
+    q: "Are the market prices live?",
+    a: "No. Until a live market-data provider is connected, displayed prices are simulated previews and must not be used for real trading decisions.",
   },
 ];
 
 export const HelpCentrePage: React.FC = () => {
-  const { setActivePage, pushToast } = useTrading();
+  const { setActivePage, sendChatMessage } = useTrading();
   const [search, setSearch] = useState("");
   const [openIdx, setOpenIdx] = useState<number | null>(0);
   const [subject, setSubject] = useState("");
@@ -36,12 +36,8 @@ export const HelpCentrePage: React.FC = () => {
 
   const submitTicket = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!subject.trim()) return;
-    pushToast({
-      title: "Support Ticket Created",
-      description: `Ticket "${subject}" assigned to PalOption Desk.`,
-      variant: "success",
-    });
+    if (!subject.trim() || !details.trim()) return;
+    sendChatMessage(`Support request: ${subject.trim()}\n\n${details.trim()}`);
     setSubject("");
     setDetails("");
   };
@@ -70,7 +66,7 @@ export const HelpCentrePage: React.FC = () => {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search contract rules, deposits, or auto trading..."
+            placeholder="Search account and platform information..."
             className="w-full h-11 pl-10 pr-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--gold-primary)]"
           />
         </div>
@@ -112,7 +108,7 @@ export const HelpCentrePage: React.FC = () => {
           className="p-5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-3"
         >
           <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-            Submit a Support Request
+            Send a Support Message
           </h2>
           <input
             type="text"

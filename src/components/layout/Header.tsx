@@ -7,11 +7,9 @@ import {
   ChevronDown,
   History,
   Home,
-  LayoutGrid,
   LogOut,
   MessageSquare,
   Moon,
-  RefreshCw,
   Settings,
   Sparkles,
   Sun,
@@ -20,14 +18,8 @@ import {
   VolumeX,
 } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
-import { AppPage, PlatformMode } from "../../types/trading";
+import { AppPage } from "../../types/trading";
 import { PalOptionLogo } from "../ui/PalOptionLogo";
-
-const PLATFORM_MODES: { id: PlatformMode; tag: string; desc: string }[] = [
-  { id: "PalOption Trader", tag: "TO", desc: "Synthetic & digit terminal" },
-  { id: "PalOption Bot", tag: "BT", desc: "Automated execution engine" },
-  { id: "SmartTrader", tag: "ST", desc: "Classic contract workbench" },
-];
 
 interface HeaderProps {
   onRequestLogout?: () => void;
@@ -37,14 +29,10 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
   const {
     activePage,
     setActivePage,
-    platformMode,
-    setPlatformMode,
     accountType,
     setAccountType,
-    demoBalance,
     realBalance,
     currentBalance,
-    resetDemoBalance,
     soundEnabled,
     toggleSound,
     theme,
@@ -59,21 +47,16 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
     t,
   } = useTrading();
 
-  const [platformMenuOpen, setPlatformMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
-  const platformRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
-      if (platformRef.current && !platformRef.current.contains(e.target as Node)) {
-        setPlatformMenuOpen(false);
-      }
       if (accountRef.current && !accountRef.current.contains(e.target as Node)) {
         setAccountMenuOpen(false);
       }
@@ -95,9 +78,6 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
     { page: "history", label: t.history, icon: <History className="w-4 h-4" /> },
     { page: "chat", label: t.chat, icon: <MessageSquare className="w-4 h-4" /> },
   ];
-
-  const activePlatformTag =
-    PLATFORM_MODES.find((p) => p.id === platformMode)?.tag ?? "TO";
 
   return (
     <header className="hidden md:flex items-center justify-between h-16 px-4 lg:px-5 bg-[var(--bg-secondary)] border-b border-[var(--border-main)] shrink-0 z-30">
@@ -141,71 +121,15 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
           })}
         </nav>
 
-        {/* Platform Selector */}
-        <div className="relative ml-1" ref={platformRef}>
-          <button
-            type="button"
-            onClick={() => setPlatformMenuOpen((v) => !v)}
-            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-              activePage === "trade"
-                ? "bg-[var(--bg-card)] border-[var(--border-main)] text-[var(--text-primary)]"
-                : "bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
+        {/* Only the PalOption Trader platform is available. */}
+        <div className={`ml-1 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-[13px] font-medium whitespace-nowrap shrink-0 ${
+          activePage === "trade"
+            ? "bg-[var(--bg-card)] border-[var(--border-main)] text-[var(--text-primary)]"
+            : "bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+        }`}>
             <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold rounded bg-[var(--gold-tint)] text-[var(--gold-primary)] border border-[var(--gold-border)]">
-              {activePlatformTag}
+              TO
             </span>
-            <span>{platformMode}</span>
-            <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-          </button>
-
-          {platformMenuOpen && (
-            <div className="absolute left-0 mt-2 w-64 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] shadow-xl p-1.5 z-50">
-              {PLATFORM_MODES.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    setPlatformMode(m.id);
-                    setActivePage("trade");
-                    setPlatformMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-left transition-colors ${
-                    platformMode === m.id
-                      ? "bg-[var(--gold-tint)] text-[var(--text-primary)]"
-                      : "hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-[var(--bg-elevated)] text-[11px] font-bold text-[var(--gold-primary)]">
-                      {m.tag}
-                    </span>
-                    <div>
-                      <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                        {m.id}
-                      </div>
-                      <div className="text-[11px] text-[var(--text-muted)]">{m.desc}</div>
-                    </div>
-                  </div>
-                  {platformMode === m.id && (
-                    <Check className="w-4 h-4 text-[var(--gold-primary)]" />
-                  )}
-                </button>
-              ))}
-              <div className="my-1 border-t border-[var(--border-subtle)]" />
-              <button
-                type="button"
-                onClick={() => {
-                  setActivePage("hub");
-                  setPlatformMenuOpen(false);
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] font-medium text-[var(--gold-primary)] hover:bg-[var(--bg-elevated)]"
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                <span>Explore all platforms in Trader's Hub</span>
-              </button>
-            </div>
-          )}
         </div>
       </div>
 
@@ -280,7 +204,7 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
           {accountMenuOpen && (
             <div className="absolute right-0 mt-2 w-72 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] shadow-xl p-2 z-50">
               <div className="px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
-                Switch Trading Account
+                Account Balance
               </div>
               <button
                 type="button"
@@ -302,7 +226,7 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
                     <div className="text-[13px] font-semibold text-[var(--text-primary)]">
                       Real USD Account
                     </div>
-                    <div className="text-[11px] text-[var(--text-muted)]">Live funds</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">Broker connection unavailable</div>
                   </div>
                 </div>
                 <span className="font-mono-num text-[13px] font-semibold text-[var(--text-primary)]">
@@ -310,47 +234,8 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setAccountType("demo");
-                  setAccountMenuOpen(false);
-                }}
-                className={`w-full flex items-center justify-between p-2.5 rounded-lg transition-colors ${
-                  accountType === "demo"
-                    ? "bg-[var(--gold-tint)] border border-[var(--gold-border)]"
-                    : "hover:bg-[var(--bg-elevated)]"
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="w-7 h-7 rounded-md bg-[var(--gold-tint)] text-[var(--gold-primary)] font-bold text-xs flex items-center justify-center">
-                    D
-                  </span>
-                  <div className="text-left">
-                    <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                      Demo USD Account
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)]">Virtual funds</div>
-                  </div>
-                </div>
-                <span className="font-mono-num text-[13px] font-semibold text-[var(--text-primary)]">
-                  ${demoBalance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-              </button>
-
               <div className="my-2 border-t border-[var(--border-subtle)]" />
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetDemoBalance();
-                    setAccountMenuOpen(false);
-                  }}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--border-main)] text-[12px] font-medium text-[var(--text-primary)] transition-colors"
-                >
-                  <RefreshCw className="w-3.5 h-3.5 text-[var(--gold-primary)]" />
-                  <span>Reset Demo</span>
-                </button>
                 <button
                   type="button"
                   onClick={() => {

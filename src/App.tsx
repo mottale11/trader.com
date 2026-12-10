@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { TradingProvider, useTrading } from "./context/TradingContext";
 import { Header } from "./components/layout/Header";
 import { MobileHeader } from "./components/layout/MobileHeader";
@@ -11,8 +11,9 @@ import { ExecutionPanel } from "./components/trading/ExecutionPanel";
 import { MobileTradingView } from "./components/trading/MobileTradingView";
 import { LandingPage } from "./components/pages/LandingPage";
 import { TradersHubPage } from "./components/pages/TradersHubPage";
-import { DepositPage } from "./components/pages/DepositPage";
-import { WithdrawPage } from "./components/pages/WithdrawPage";
+import { PayHeroDepositPage } from "./components/pages/PayHeroDepositPage";
+import { AdminDepositsPage } from "./components/pages/AdminDepositsPage";
+import { UnavailableFeaturePage } from "./components/pages/UnavailableFeaturePage";
 import { HistoryPage } from "./components/pages/HistoryPage";
 import { PositionsPage } from "./components/pages/PositionsPage";
 import { AIPage } from "./components/pages/AIPage";
@@ -23,37 +24,58 @@ import { HelpCentrePage } from "./components/pages/HelpCentrePage";
 import { ResponsibleTradingPage } from "./components/pages/ResponsibleTradingPage";
 import { ToastContainer } from "./components/ui/ToastContainer";
 import { LogoutModal } from "./components/ui/LogoutModal";
-import { PalOptionLogo } from "./components/ui/PalOptionLogo";
+import { AuthPage } from "./components/pages/AuthPage";
+import { TermsPage } from "./components/pages/TermsPage";
+import { PrivacyPage } from "./components/pages/PrivacyPage";
 
-const TerminalShell: React.FC = () => {
-  const { activePage, isAuthenticated, logout, loginDemo, user } = useTrading();
-  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+const AuthShell: React.FC = () => {
+  const { isAuthenticated, authLoading } = useTrading();
+  const [mode, setMode] = useState<"login" | "signup">(
+    window.location.pathname === "/" || window.location.pathname.startsWith("/signup")
+      ? "signup"
+      : "login",
+  );
 
-  if (!isAuthenticated) {
+  const changeMode = (nextMode: "login" | "signup") => {
+    setMode(nextMode);
+    window.history.pushState({}, "", nextMode === "signup" ? "/signup" : "/login");
+  };
+
+  const completeAuth = () => {
+    window.history.replaceState({}, "", "/");
+  };
+
+  useEffect(() => {
+    if (!authLoading && isAuthenticated) window.location.replace("/");
+  }, [authLoading, isAuthenticated]);
+
+  if (authLoading || isAuthenticated) {
     return (
-      <div className="min-h-screen bg-[var(--bg-main)] flex items-center justify-center p-4">
-        <div className="w-full max-w-md p-6 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-main)] space-y-5 text-center shadow-2xl">
-          <div className="flex justify-center">
-            <PalOptionLogo size={44} showWordmark />
-          </div>
-          <div>
-            <h1 className="text-[20px] font-bold text-[var(--text-primary)]">
-              Session Signed Out
-            </h1>
-            <p className="text-[13px] text-[var(--text-secondary)] mt-1">
-              Sign back in as {user.name} ({user.maskedEmail}) to resume trading on PalOption.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={loginDemo}
-            className="w-full h-11 rounded-xl bg-[var(--gold-primary)] hover:bg-[var(--gold-hover)] text-[#111318] text-[14px] font-bold transition-colors"
-          >
-            Sign In to Trading Terminal
-          </button>
-        </div>
+      <div className="grid min-h-screen place-items-center bg-[var(--bg-main)] text-[var(--text-secondary)]">
+        Checking your secure session…
       </div>
     );
+  }
+
+  return <AuthPage mode={mode} onSuccess={completeAuth} onModeChange={changeMode} />;
+};
+
+const TerminalShell: React.FC = () => {
+  const { activePage, isAuthenticated, authLoading, logout, pushToast } = useTrading();
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+
+  if (authLoading) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-[var(--bg-main)] text-[var(--text-secondary)]">
+        Checking your secure session…
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <AuthPage mode="signup" onSuccess={() => window.location.assign("/")} onModeChange={(mode) => {
+      window.location.assign(mode === "signup" ? "/signup" : "/login");
+    }} />;
   }
 
   if (activePage === "landing") {
@@ -88,8 +110,8 @@ const TerminalShell: React.FC = () => {
         )}
 
         {activePage === "hub" && <TradersHubPage />}
-        {activePage === "deposit" && <DepositPage />}
-        {activePage === "withdraw" && <WithdrawPage />}
+        {activePage === "deposit" && <PayHeroDepositPage />}
+        {activePage === "withdraw" && <UnavailableFeaturePage feature="Withdrawals" />}
         {activePage === "history" && <HistoryPage />}
         {activePage === "positions" && <PositionsPage />}
         {activePage === "ai" && <AIPage />}
@@ -108,7 +130,13 @@ const TerminalShell: React.FC = () => {
         onCancel={() => setLogoutModalOpen(false)}
         onConfirm={() => {
           setLogoutModalOpen(false);
-          logout();
+          void logout().catch((error: unknown) => {
+            pushToast({
+              title: "Sign out failed",
+              description: error instanceof Error ? error.message : "The session could not be closed.",
+              variant: "danger",
+            });
+          });
         }}
       />
       <ToastContainer />
@@ -116,10 +144,60 @@ const TerminalShell: React.FC = () => {
   );
 };
 
+const AdminDepositsShell: React.FC = () => {
+  const { isAuthenticated, authLoading } = useTrading();
+
+  if (authLoading) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-[var(--bg-main)] text-[var(--text-secondary)]">
+        Checking your secure session…
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <AuthPage
+        mode="login"
+        onSuccess={() => window.location.assign("/admin/deposits")}
+        onModeChange={(mode) => {
+          window.location.assign(mode === "signup" ? "/signup" : "/login");
+        }}
+      />
+    );
+  }
+
+  return <AdminDepositsPage />;
+};
+
 export default function App() {
+  if (window.location.pathname === "/terms" || window.location.pathname === "/terms/") {
+    return <TermsPage />;
+  }
+
+  if (window.location.pathname === "/privacy" || window.location.pathname === "/privacy/") {
+    return <PrivacyPage />;
+  }
+
+  const isAdminDepositsRoute =
+    window.location.pathname === "/admin/deposits" ||
+    window.location.pathname === "/admin/deposits/";
+
+  const isAuthRoute =
+    window.location.pathname === "/login" ||
+    window.location.pathname === "/login/" ||
+    window.location.pathname === "/signup" ||
+    window.location.pathname === "/signup/";
+
   return (
     <TradingProvider>
-      <TerminalShell />
+      {isAdminDepositsRoute ? (
+        <AdminDepositsShell />
+      ) : isAuthRoute ? (
+        <AuthShell />
+      ) : (
+        <TerminalShell />
+      )}
     </TradingProvider>
   );
 }

@@ -3,9 +3,9 @@ import { ArrowLeft, Headphones, Send } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
 
 const QUICK_TOPICS = [
-  "Deposit processing times",
-  "Auto Multiplier & Target Profit guide",
-  "Withdrawal verification steps",
+  "Account setup",
+  "Trading availability",
+  "Deposits and withdrawals",
 ];
 
 export const ChatPage: React.FC = () => {
@@ -34,15 +34,15 @@ export const ChatPage: React.FC = () => {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-[22px] sm:text-[24px] font-bold text-[var(--text-primary)]">
-                Live Support Desk
+                Support Messages
               </h1>
               <p className="text-[13px] text-[var(--text-secondary)]">
-                24/7 trader assistance for account funding, verification, and contract execution.
+                Messages are saved to your account. In-app support replies are not available yet.
               </p>
             </div>
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--success-bg)] border border-[var(--success-border)] text-[12px] font-semibold text-[var(--success)]">
+            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-main)] text-[12px] font-semibold text-[var(--text-muted)]">
               <Headphones className="w-4 h-4" />
-              <span>Specialists Available</span>
+              <span>Reply service pending</span>
             </div>
           </div>
         </div>

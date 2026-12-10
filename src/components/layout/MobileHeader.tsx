@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Bell, ChevronDown, Menu, RefreshCw, Volume2, VolumeX } from "lucide-react";
+import { Bell, ChevronDown, Menu, Volume2, VolumeX } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
 import { PalOptionLogo } from "../ui/PalOptionLogo";
 
@@ -10,10 +10,8 @@ export const MobileHeader: React.FC = () => {
     setMobileTab,
     accountType,
     setAccountType,
-    demoBalance,
     realBalance,
     currentBalance,
-    resetDemoBalance,
     soundEnabled,
     toggleSound,
     unreadCount,
@@ -94,42 +92,11 @@ export const MobileHeader: React.FC = () => {
                   }`}
                 >
                   <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                    Real Account
+                    Real Account · Provider unavailable
                   </span>
                   <span className="font-mono-num text-[12px] font-semibold text-[var(--text-primary)]">
                     ${realBalance.toFixed(2)}
                   </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAccountType("demo");
-                    setBalDropdown(false);
-                  }}
-                  className={`w-full flex items-center justify-between p-2.5 rounded-lg ${
-                    accountType === "demo"
-                      ? "bg-[var(--gold-tint)] border border-[var(--gold-border)]"
-                      : "hover:bg-[var(--bg-elevated)]"
-                  }`}
-                >
-                  <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                    Demo Account
-                  </span>
-                  <span className="font-mono-num text-[12px] font-semibold text-[var(--text-primary)]">
-                    ${demoBalance.toFixed(2)}
-                  </span>
-                </button>
-                <div className="my-1.5 border-t border-[var(--border-subtle)]" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetDemoBalance();
-                    setBalDropdown(false);
-                  }}
-                  className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[var(--bg-elevated)] text-[11px] font-semibold text-[var(--gold-primary)]"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Reset Demo ($10,000)</span>
                 </button>
               </div>
             </>

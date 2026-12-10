@@ -27,6 +27,8 @@ import {
 import { INSTRUMENTS, marketFeed } from "../services/marketEngine";
 import { soundEngine } from "../utils/sound";
 import { TRANSLATIONS } from "../utils/i18n";
+import { supabase } from "../lib/supabase";
+import type { Session, User as SupabaseUser } from "@supabase/supabase-js";
 
 interface ContractQuote {
   stake: number;
@@ -56,8 +58,8 @@ interface TradingContextValue {
   setLanguage: (lang: LanguageCode) => void;
   t: (typeof TRANSLATIONS)["EN"];
   isAuthenticated: boolean;
-  logout: () => void;
-  loginDemo: () => void;
+  authLoading: boolean;
+  logout: () => Promise<void>;
 
   // Account & Platform
   accountType: AccountType;
@@ -93,7 +95,6 @@ interface TradingContextValue {
 
   // Trading Execution Controls
   tradingMode: TradingMode;
-  setTradingMode: (mode: TradingMode) => void;
   contractCategory: ContractCategory;
   setContractCategory: (cat: ContractCategory) => void;
   stakeBasis: StakeBasis;
@@ -112,9 +113,6 @@ interface TradingContextValue {
   setMultiplier: (val: number) => void;
   autoBotRunning: boolean;
   autoDirection: ContractDirection;
-  setAutoDirection: (dir: ContractDirection) => void;
-  startAutoBot: (dir: ContractDirection) => void;
-  stopAutoBot: () => void;
   getQuoteForDirection: (dir: ContractDirection) => ContractQuote;
   placeTrade: (dir: ContractDirection, overrideStake?: number, isAuto?: boolean) => boolean;
 
@@ -133,7 +131,7 @@ interface TradingContextValue {
 
   // Profile, Limits, Notifications, Chat, Toasts
   user: UserProfile;
-  updateUser: (patch: Partial<UserProfile>) => void;
+  updateUser: (patch: Partial<UserProfile>) => Promise<void>;
   limits: ResponsibleLimits;
   updateLimits: (patch: Partial<ResponsibleLimits>) => void;
   notifications: AppNotification[];
@@ -147,202 +145,6 @@ interface TradingContextValue {
 }
 
 const TradingContext = createContext<TradingContextValue | null>(null);
-
-const INITIAL_CLOSED: Position[] = [
-  {
-    id: "POS-88241",
-    instrumentSymbol: "1HZ10V",
-    instrumentName: "Volatility 10 (1s) Index",
-    category: "even_odd",
-    direction: "EVEN",
-    accountType: "demo",
-    stake: 10,
-    payout: 19.52,
-    returnPct: 95.22,
-    entryPrice: "9254.12",
-    entryDigit: 2,
-    entryTime: Date.now() - 280000,
-    ticksDuration: 1,
-    ticksRemaining: 0,
-    exitPrice: "9254.48",
-    exitDigit: 8,
-    exitTime: Date.now() - 279000,
-    status: "won",
-    profitLoss: 9.52,
-  },
-  {
-    id: "POS-88242",
-    instrumentSymbol: "1HZ10V",
-    instrumentName: "Volatility 10 (1s) Index",
-    category: "even_odd",
-    direction: "ODD",
-    accountType: "demo",
-    stake: 10,
-    payout: 19.52,
-    returnPct: 95.22,
-    entryPrice: "9254.48",
-    entryDigit: 8,
-    entryTime: Date.now() - 240000,
-    ticksDuration: 1,
-    ticksRemaining: 0,
-    exitPrice: "9254.90",
-    exitDigit: 0,
-    exitTime: Date.now() - 239000,
-    status: "lost",
-    profitLoss: -10,
-  },
-  {
-    id: "POS-88243",
-    instrumentSymbol: "1HZ10V",
-    instrumentName: "Volatility 10 (1s) Index",
-    category: "even_odd",
-    direction: "EVEN",
-    accountType: "demo",
-    stake: 20,
-    payout: 39.04,
-    returnPct: 95.22,
-    entryPrice: "9254.90",
-    entryDigit: 0,
-    entryTime: Date.now() - 200000,
-    ticksDuration: 1,
-    ticksRemaining: 0,
-    exitPrice: "9255.14",
-    exitDigit: 4,
-    exitTime: Date.now() - 199000,
-    status: "won",
-    profitLoss: 19.04,
-  },
-  {
-    id: "POS-88244",
-    instrumentSymbol: "1HZ10V",
-    instrumentName: "Volatility 10 (1s) Index",
-    category: "even_odd",
-    direction: "ODD",
-    accountType: "demo",
-    stake: 30,
-    payout: 58.56,
-    returnPct: 95.22,
-    entryPrice: "9255.14",
-    entryDigit: 4,
-    entryTime: Date.now() - 150000,
-    ticksDuration: 1,
-    ticksRemaining: 0,
-    exitPrice: "9255.36",
-    exitDigit: 6,
-    exitTime: Date.now() - 149000,
-    status: "lost",
-    profitLoss: -30,
-  },
-  {
-    id: "POS-88245",
-    instrumentSymbol: "1HZ10V",
-    instrumentName: "Volatility 10 (1s) Index",
-    category: "even_odd",
-    direction: "EVEN",
-    accountType: "demo",
-    stake: 39.52,
-    payout: 77.15,
-    returnPct: 95.22,
-    entryPrice: "9255.36",
-    entryDigit: 6,
-    entryTime: Date.now() - 110000,
-    ticksDuration: 1,
-    ticksRemaining: 0,
-    exitPrice: "9255.69",
-    exitDigit: 9,
-    exitTime: Date.now() - 109000,
-    status: "lost",
-    profitLoss: -39.52,
-  },
-];
-
-const INITIAL_TRANSACTIONS: TransactionRecord[] = [
-  {
-    id: "TX-10492",
-    type: "demo_reset",
-    accountType: "demo",
-    amount: 10000,
-    balanceAfter: 10000,
-    method: "Virtual Credit",
-    reference: "DEMO-INIT-01",
-    status: "completed",
-    timestamp: Date.now() - 3600000,
-    description: "Demo Trading Account Provisioned",
-  },
-  {
-    id: "TX-10493",
-    type: "trade_payout",
-    accountType: "demo",
-    amount: 9.52,
-    balanceAfter: 10009.52,
-    reference: "POS-88241",
-    status: "completed",
-    timestamp: Date.now() - 279000,
-    description: "Even Contract Won · Vol 10 (1s)",
-  },
-  {
-    id: "TX-10494",
-    type: "trade_stake",
-    accountType: "demo",
-    amount: -10,
-    balanceAfter: 9999.52,
-    reference: "POS-88242",
-    status: "completed",
-    timestamp: Date.now() - 239000,
-    description: "Odd Contract Settled · Vol 10 (1s)",
-  },
-  {
-    id: "TX-10495",
-    type: "trade_payout",
-    accountType: "demo",
-    amount: 19.04,
-    balanceAfter: 10018.56,
-    reference: "POS-88243",
-    status: "completed",
-    timestamp: Date.now() - 199000,
-    description: "Even Contract Won · Vol 10 (1s)",
-  },
-  {
-    id: "TX-10496",
-    type: "trade_stake",
-    accountType: "demo",
-    amount: -69.52,
-    balanceAfter: 9949.04,
-    reference: "POS-88245",
-    status: "completed",
-    timestamp: Date.now() - 109000,
-    description: "Session Contract Settlements",
-  },
-];
-
-const INITIAL_NOTIFICATIONS: AppNotification[] = [
-  {
-    id: "NTF-1",
-    title: "Midnight Gold Terminal Active",
-    message: "Your PalOption workspace has been upgraded with high-contrast Midnight Gold precision controls.",
-    type: "info",
-    timestamp: Date.now() - 600000,
-    read: false,
-  },
-  {
-    id: "NTF-2",
-    title: "Demo Account Ready",
-    message: "Virtual balance of $9,949.04 USD is available for instant strategy testing.",
-    type: "success",
-    timestamp: Date.now() - 1800000,
-    read: false,
-  },
-];
-
-const INITIAL_CHAT: ChatMessage[] = [
-  {
-    id: "MSG-1",
-    sender: "support",
-    author: "PalOption Desk",
-    text: "Welcome to PalOption Live Desk. How can our trading specialists assist you today?",
-    timestamp: Date.now() - 300000,
-  },
-];
 
 let uniqueSeq = 0;
 function createUniqueId(prefix: string): string {
@@ -361,7 +163,7 @@ function loadSaved<T>(key: string, fallback: T): T {
 }
 
 export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [activePage, setActivePage] = useState<AppPage>("landing");
+  const [activePage, setActivePage] = useState<AppPage>("trade");
   const [mobileTab, setMobileTab] = useState<"trade" | "ai" | "positions">("trade");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
@@ -375,18 +177,18 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [language, setLanguage] = useState<LanguageCode>(() =>
     loadSaved<LanguageCode>("paloption_lang", "EN")
   );
-  const [isAuthenticated, setIsAuthenticated] = useState(true);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const [backendSettingsLoaded, setBackendSettingsLoaded] = useState(false);
+  const [backendLimitsLoaded, setBackendLimitsLoaded] = useState(false);
 
   const [accountType, setAccountType] = useState<AccountType>(() =>
-    loadSaved<AccountType>("paloption_account_type", "demo")
+    "real"
   );
   const [platformMode, setPlatformMode] = useState<PlatformMode>("PalOption Trader");
-  const [demoBalance, setDemoBalance] = useState<number>(() =>
-    loadSaved<number>("paloption_demo_balance", 9949.04)
-  );
-  const [realBalance, setRealBalance] = useState<number>(() =>
-    loadSaved<number>("paloption_real_balance", 0.0)
-  );
+  const [demoBalance, setDemoBalance] = useState<number>(0);
+  const [realBalance, setRealBalance] = useState<number>(0);
 
   const [selectedSymbol, setSelectedSymbol] = useState("1HZ10V");
   const [allTicksMap, setAllTicksMap] = useState<Record<string, TickPoint[]>>(() => {
@@ -406,7 +208,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   });
   const [drawings, setDrawings] = useState<ChartDrawing[]>([]);
 
-  const [tradingMode, setTradingMode] = useState<TradingMode>("AUTO");
+  const [tradingMode, setTradingMode] = useState<TradingMode>("MANUAL");
   const [contractCategory, setContractCategory] = useState<ContractCategory>("even_odd");
   const [stakeBasis, setStakeBasis] = useState<StakeBasis>("stake");
   const [stakeAmount, setStakeAmount] = useState<number>(10);
@@ -422,9 +224,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const autoCurrentStakeRef = useRef<number>(10);
   const autoSessionPLRef = useRef<number>(0);
 
-  const [positions, setPositions] = useState<Position[]>(() =>
-    loadSaved<Position[]>("paloption_positions", INITIAL_CLOSED)
-  );
+  const [positions, setPositions] = useState<Position[]>([]);
   const positionsRef = useRef<Position[]>(positions);
   positionsRef.current = positions;
 
@@ -433,37 +233,45 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const realBalanceRef = useRef<number>(realBalance);
   realBalanceRef.current = realBalance;
 
-  const [transactions, setTransactions] = useState<TransactionRecord[]>(() =>
-    loadSaved<TransactionRecord[]>("paloption_transactions", INITIAL_TRANSACTIONS)
-  );
-  const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const [user, setUser] = useState<UserProfile>(() =>
-    loadSaved<UserProfile>("paloption_user", {
-      name: "Mottale",
-      email: "modevkenya37@gmail.com",
-      maskedEmail: "mo***37@gmail.com",
-      country: "United Kingdom",
-      currency: "USD",
-      phone: "+44 7700 900412",
-      twoFactorEnabled: true,
-      kycStatus: "Verified",
-      referralCode: "PAL-MOTTALE-88",
-    })
-  );
+  const [user, setUser] = useState<UserProfile>({
+    name: "",
+    email: "",
+    maskedEmail: "",
+    country: "",
+    currency: "USD",
+    phone: "",
+    twoFactorEnabled: false,
+    kycStatus: "Unverified",
+    referralCode: "",
+  });
 
-  const [limits, setLimits] = useState<ResponsibleLimits>(() =>
-    loadSaved<ResponsibleLimits>("paloption_limits", {
-      dailyStakeLimit: 5000,
-      dailyLossLimit: 1000,
-      sessionTimeLimitMins: 120,
-      selfExclusionUntil: null,
-      enabled: false,
-    })
-  );
+  const [limits, setLimits] = useState<ResponsibleLimits>({
+    dailyStakeLimit: 0,
+    dailyLossLimit: 0,
+    sessionTimeLimitMins: 0,
+    selfExclusionUntil: null,
+    enabled: false,
+  });
 
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(INITIAL_CHAT);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+
+  useEffect(() => {
+    for (const key of [
+      "paloption_account_type",
+      "paloption_demo_balance",
+      "paloption_real_balance",
+      "paloption_positions",
+      "paloption_transactions",
+      "paloption_user",
+      "paloption_limits",
+    ]) {
+      window.localStorage.removeItem(key);
+    }
+  }, []);
 
   // Persist core user settings
   useEffect(() => {
@@ -484,17 +292,10 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       window.localStorage.setItem("paloption_sound", JSON.stringify(soundEnabled));
       window.localStorage.setItem("paloption_lang", JSON.stringify(language));
-      window.localStorage.setItem("paloption_account_type", JSON.stringify(accountType));
-      window.localStorage.setItem("paloption_demo_balance", JSON.stringify(demoBalance));
-      window.localStorage.setItem("paloption_real_balance", JSON.stringify(realBalance));
-      window.localStorage.setItem("paloption_positions", JSON.stringify(positions.slice(0, 120)));
-      window.localStorage.setItem("paloption_transactions", JSON.stringify(transactions.slice(0, 120)));
-      window.localStorage.setItem("paloption_user", JSON.stringify(user));
-      window.localStorage.setItem("paloption_limits", JSON.stringify(limits));
     } catch {
       // ignore storage quota errors
     }
-  }, [soundEnabled, language, accountType, demoBalance, realBalance, positions, transactions, user, limits]);
+  }, [soundEnabled, language]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -507,6 +308,331 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3800);
   }, []);
+
+  const loadAuthenticatedProfile = useCallback(async (authUser: SupabaseUser) => {
+    if (!supabase) return;
+    setAuthUserId(authUser.id);
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("display_name, country, currency, phone, referral_code")
+      .eq("id", authUser.id)
+      .maybeSingle();
+
+    if (error) {
+      pushToast({
+        title: "Profile could not be loaded",
+        description: error.message,
+        variant: "danger",
+      });
+      return;
+    }
+
+    const email = authUser.email ?? "";
+    const [emailName, emailDomain] = email.split("@");
+    const maskedEmail = emailName && emailDomain
+      ? `${emailName.slice(0, 2)}***@${emailDomain}`
+      : "";
+    const metadataName = authUser.user_metadata?.full_name;
+    const profileName = data?.display_name || (typeof metadataName === "string" ? metadataName : "");
+    setUser({
+      name: profileName,
+      email,
+      maskedEmail,
+      country: data?.country ?? "",
+      currency: data?.currency ?? "USD",
+      phone: data?.phone ?? "",
+      twoFactorEnabled: false,
+      kycStatus: "Unverified",
+      referralCode: data?.referral_code ?? "",
+    });
+
+    const [
+      settingsResult,
+      accountsResult,
+      positionsResult,
+      transactionsResult,
+      notificationsResult,
+      limitsResult,
+      messagesResult,
+    ] = await Promise.all([
+      supabase.from("user_settings").select("*").eq("user_id", authUser.id).maybeSingle(),
+      supabase.from("trading_accounts").select("*").eq("user_id", authUser.id),
+      supabase.from("trade_positions").select("*").eq("user_id", authUser.id).order("created_at", { ascending: false }).limit(120),
+      supabase.from("account_transactions").select("*").eq("user_id", authUser.id).order("created_at", { ascending: false }).limit(120),
+      supabase.from("notifications").select("*").eq("user_id", authUser.id).order("created_at", { ascending: false }).limit(100),
+      supabase.from("responsible_trading_limits").select("*").eq("user_id", authUser.id).maybeSingle(),
+      supabase.from("support_messages").select("*").eq("user_id", authUser.id).order("created_at", { ascending: true }).limit(300),
+    ]);
+
+    const accountTypeById = new Map<string, AccountType>();
+    if (accountsResult.error) {
+      pushToast({ title: "Accounts could not be loaded", description: accountsResult.error.message, variant: "danger" });
+    } else {
+      for (const account of accountsResult.data ?? []) {
+        const type = account.account_type === "demo" ? "demo" : "real";
+        accountTypeById.set(account.id, type);
+        if (type === "real") setRealBalance(Number(account.balance));
+      }
+      setDemoBalance(0);
+    }
+
+    if (settingsResult.error) {
+      pushToast({ title: "Preferences could not be loaded", description: settingsResult.error.message, variant: "danger" });
+    } else if (settingsResult.data) {
+      const settings = settingsResult.data;
+      if (settings.theme === "light" || settings.theme === "dark") setThemeState(settings.theme);
+      setSoundEnabled(Boolean(settings.sound_enabled));
+      if (["EN", "FR", "ES", "DE"].includes(settings.language)) setLanguage(settings.language as LanguageCode);
+      setAccountType(settings.selected_account === "demo" ? "demo" : "real");
+      if (settings.chart_style === "line" || settings.chart_style === "candle" || settings.chart_style === "area") {
+        setChartStyle(settings.chart_style);
+      }
+      if (["1T", "1m", "5m", "15m", "1h"].includes(settings.timeframe)) {
+        setTimeframe(settings.timeframe);
+      }
+      if (
+        settings.indicators &&
+        typeof settings.indicators === "object" &&
+        "sma14" in settings.indicators &&
+        "ema9" in settings.indicators &&
+        "bollinger" in settings.indicators
+      ) {
+        setIndicators({
+          sma14: Boolean(settings.indicators.sma14),
+          ema9: Boolean(settings.indicators.ema9),
+          bollinger: Boolean(settings.indicators.bollinger),
+        });
+      }
+    }
+
+    if (positionsResult.error) {
+      pushToast({ title: "Trade history could not be loaded", description: positionsResult.error.message, variant: "danger" });
+    } else {
+      setPositions((positionsResult.data ?? []).map((row): Position => ({
+        id: row.id,
+        instrumentSymbol: row.instrument_symbol,
+        instrumentName: row.instrument_symbol,
+        category: row.contract_category,
+        direction: row.direction,
+        barrierDigit: row.barrier_digit ?? undefined,
+        accountType: accountTypeById.get(row.account_id) ?? "real",
+        stake: Number(row.stake),
+        payout: Number(row.payout),
+        returnPct: Number(row.return_pct),
+        entryPrice: String(row.entry_price),
+        entryDigit: row.entry_digit,
+        entryTime: new Date(row.entry_at).getTime(),
+        ticksDuration: row.ticks_duration,
+        ticksRemaining: row.ticks_remaining,
+        exitPrice: row.exit_price === null ? undefined : String(row.exit_price),
+        exitDigit: row.exit_digit ?? undefined,
+        exitTime: row.exit_at ? new Date(row.exit_at).getTime() : undefined,
+        status: row.status,
+        profitLoss: Number(row.profit_loss),
+        isAuto: row.is_auto,
+      })));
+    }
+
+    if (transactionsResult.error) {
+      pushToast({ title: "Transactions could not be loaded", description: transactionsResult.error.message, variant: "danger" });
+    } else {
+      setTransactions((transactionsResult.data ?? []).map((row): TransactionRecord => ({
+        id: row.id,
+        type: row.transaction_type,
+        accountType: accountTypeById.get(row.account_id) ?? "real",
+        amount: Number(row.amount),
+        balanceAfter: Number(row.balance_after),
+        method: row.payment_method ?? undefined,
+        reference: row.reference,
+        status: row.status,
+        timestamp: new Date(row.created_at).getTime(),
+        description: row.description,
+      })));
+    }
+
+    if (notificationsResult.error) {
+      pushToast({ title: "Notifications could not be loaded", description: notificationsResult.error.message, variant: "danger" });
+    } else {
+      setNotifications((notificationsResult.data ?? []).map((row): AppNotification => ({
+        id: row.id,
+        title: row.title,
+        message: row.message,
+        type: row.type,
+        timestamp: new Date(row.created_at).getTime(),
+        read: row.is_read,
+      })));
+    }
+
+    if (limitsResult.error) {
+      pushToast({ title: "Trading limits could not be loaded", description: limitsResult.error.message, variant: "danger" });
+    } else if (limitsResult.data) {
+      const row = limitsResult.data;
+      setLimits({
+        dailyStakeLimit: Number(row.daily_stake_limit),
+        dailyLossLimit: Number(row.daily_loss_limit),
+        sessionTimeLimitMins: row.session_time_limit_mins,
+        selfExclusionUntil: row.self_exclusion_until ? new Date(row.self_exclusion_until).getTime() : null,
+        enabled: row.enabled,
+      });
+    }
+    setBackendLimitsLoaded(!limitsResult.error);
+
+    if (messagesResult.error) {
+      pushToast({ title: "Support messages could not be loaded", description: messagesResult.error.message, variant: "danger" });
+    } else {
+      setChatMessages((messagesResult.data ?? []).map((row): ChatMessage => ({
+        id: row.id,
+        sender: row.sender,
+        author: row.sender === "support" ? "PalOption Support" : profileName,
+        text: row.message,
+        timestamp: new Date(row.created_at).getTime(),
+      })));
+    }
+    setBackendSettingsLoaded(!settingsResult.error);
+  }, [pushToast]);
+
+  useEffect(() => {
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let active = true;
+    const applySession = (session: Session | null) => {
+      if (!active) return;
+      setIsAuthenticated(Boolean(session));
+      if (session?.user) {
+        void loadAuthenticatedProfile(session.user);
+      } else {
+        setAuthUserId(null);
+        setBackendSettingsLoaded(false);
+        setBackendLimitsLoaded(false);
+        setUser({
+          name: "",
+          email: "",
+          maskedEmail: "",
+          country: "",
+          currency: "USD",
+          phone: "",
+          twoFactorEnabled: false,
+          kycStatus: "Unverified",
+          referralCode: "",
+        });
+        setPositions([]);
+        positionsRef.current = [];
+        setTransactions([]);
+        setNotifications([]);
+        setChatMessages([]);
+        setLimits({
+          dailyStakeLimit: 0,
+          dailyLossLimit: 0,
+          sessionTimeLimitMins: 0,
+          selfExclusionUntil: null,
+          enabled: false,
+        });
+        setRealBalance(0);
+        realBalanceRef.current = 0;
+        setDemoBalance(0);
+        demoBalanceRef.current = 0;
+        setAccountType("real");
+      }
+      setAuthLoading(false);
+    };
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      applySession(session);
+    });
+
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      if (error) {
+        pushToast({
+          title: "Authentication session could not be loaded",
+          description: error.message,
+          variant: "danger",
+        });
+        setAuthLoading(false);
+        return;
+      }
+      applySession(data.session);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [loadAuthenticatedProfile, pushToast]);
+
+  useEffect(() => {
+    if (!supabase || !authUserId || !backendSettingsLoaded) return;
+    let active = true;
+    void supabase
+      .from("user_settings")
+      .update({
+        theme,
+        sound_enabled: soundEnabled,
+        language,
+        selected_account: accountType,
+        platform_mode: platformMode,
+        chart_style: chartStyle,
+        timeframe,
+        indicators,
+      })
+      .eq("user_id", authUserId)
+      .then(({ error }) => {
+        if (active && error) {
+          pushToast({
+            title: "Preferences could not be saved",
+            description: error.message,
+            variant: "danger",
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    authUserId,
+    backendSettingsLoaded,
+    theme,
+    soundEnabled,
+    language,
+    accountType,
+    platformMode,
+    chartStyle,
+    timeframe,
+    indicators,
+    pushToast,
+  ]);
+
+  useEffect(() => {
+    if (!supabase || !authUserId || !backendLimitsLoaded) return;
+    let active = true;
+    void supabase
+      .from("responsible_trading_limits")
+      .update({
+        enabled: limits.enabled,
+        daily_stake_limit: limits.dailyStakeLimit,
+        daily_loss_limit: limits.dailyLossLimit,
+        session_time_limit_mins: limits.sessionTimeLimitMins,
+        self_exclusion_until: limits.selfExclusionUntil
+          ? new Date(limits.selfExclusionUntil).toISOString()
+          : null,
+      })
+      .eq("user_id", authUserId)
+      .then(({ error }) => {
+        if (active && error) {
+          pushToast({
+            title: "Trading limits could not be saved",
+            description: error.message,
+            variant: "danger",
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUserId, backendLimitsLoaded, limits, pushToast]);
 
   const selectedInstrument = useMemo(
     () => INSTRUMENTS.find((i) => i.symbol === selectedSymbol) ?? INSTRUMENTS[0],
@@ -738,181 +864,16 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const currentBalance = accountType === "demo" ? demoBalance : realBalance;
 
   const placeTrade = useCallback(
-    (dir: ContractDirection, overrideStake?: number, isAuto = false): boolean => {
-      if (limits.enabled && limits.selfExclusionUntil && Date.now() < limits.selfExclusionUntil) {
-        pushToast({
-          title: "Trading Paused (Self-Exclusion)",
-          description: "Responsible Trading cool-off period is active.",
-          variant: "danger",
-        });
-        return false;
-      }
-
-      const quote = getQuoteForDirection(dir);
-      const effectiveStake = overrideStake !== undefined ? overrideStake : quote.stake;
-      const ratio = quote.stake > 0 ? quote.payout / quote.stake : 1.9522;
-      const effectivePayout = Number((effectiveStake * ratio).toFixed(2));
-
-      if (!quote.valid && overrideStake === undefined) {
-        pushToast({
-          title: "Invalid Order",
-          description: quote.reason ?? "Check stake and barrier parameters.",
-          variant: "danger",
-        });
-        return false;
-      }
-
-      if (effectiveStake < 0.35 || effectiveStake > 5000) {
-        pushToast({
-          title: "Stake Out of Range",
-          description: "Stake must be between $0.35 and $5,000.00",
-          variant: "danger",
-        });
-        return false;
-      }
-
-      const bal = accountType === "demo" ? demoBalance : realBalance;
-      if (effectiveStake > bal) {
-        if (isAuto) setAutoBotRunning(false);
-        pushToast({
-          title: "Insufficient Balance",
-          description: `Available ${accountType} balance is $${bal.toFixed(2)}.`,
-          variant: "danger",
-        });
-        return false;
-      }
-
-      if (limits.enabled) {
-        const todayStart = new Date().setHours(0, 0, 0, 0);
-        const todayStaked = positions
-          .filter((p) => p.entryTime >= todayStart)
-          .reduce((acc, p) => acc + p.stake, 0);
-        if (todayStaked + effectiveStake > limits.dailyStakeLimit) {
-          if (isAuto) setAutoBotRunning(false);
-          pushToast({
-            title: "Daily Stake Limit Reached",
-            description: `Configured limit: $${limits.dailyStakeLimit.toFixed(2)}`,
-            variant: "danger",
-          });
-          return false;
-        }
-      }
-
-      const hist = allTicksMap[selectedInstrument.symbol] ?? [];
-      const currentTick = hist[hist.length - 1];
-      if (!currentTick) return false;
-
-      if (accountType === "demo") {
-        const nextDemo = Number((demoBalanceRef.current - effectiveStake).toFixed(2));
-        demoBalanceRef.current = nextDemo;
-        setDemoBalance(nextDemo);
-      } else {
-        const nextReal = Number((realBalanceRef.current - effectiveStake).toFixed(2));
-        realBalanceRef.current = nextReal;
-        setRealBalance(nextReal);
-      }
-
-      soundEngine.playOrder(soundEnabled);
-
-      const newPos: Position = {
-        id: createUniqueId("POS"),
-        instrumentSymbol: selectedInstrument.symbol,
-        instrumentName: selectedInstrument.name,
-        category: contractCategory,
-        direction: dir,
-        barrierDigit:
-          contractCategory === "match_differ" || contractCategory === "over_under"
-            ? barrierDigit
-            : undefined,
-        accountType,
-        stake: effectiveStake,
-        payout: effectivePayout,
-        returnPct: quote.returnPct,
-        entryPrice: currentTick.formatted,
-        entryDigit: currentTick.lastDigit,
-        entryTime: Date.now(),
-        ticksDuration,
-        ticksRemaining: ticksDuration,
-        status: "open",
-        profitLoss: 0,
-        isAuto,
-      };
-
-      const nextPositions = [newPos, ...positionsRef.current];
-      positionsRef.current = nextPositions;
-      setPositions(nextPositions);
-      return true;
-    },
-    [
-      limits,
-      getQuoteForDirection,
-      accountType,
-      demoBalance,
-      realBalance,
-      positions,
-      allTicksMap,
-      selectedInstrument,
-      soundEnabled,
-      contractCategory,
-      barrierDigit,
-      ticksDuration,
-      pushToast,
-    ]
-  );
-
-  // Auto-bot loop: places next trade when no open auto positions exist
-  const openCountForAuto = useMemo(
-    () => positions.filter((p) => p.status === "open" && p.isAuto).length,
-    [positions]
-  );
-
-  useEffect(() => {
-    if (!autoBotRunning) return;
-    if (openCountForAuto > 0) return;
-
-    const timer = window.setTimeout(() => {
-      const ok = placeTrade(autoDirection, autoCurrentStakeRef.current, true);
-      if (!ok) {
-        setAutoBotRunning(false);
-      }
-    }, 650);
-
-    return () => window.clearTimeout(timer);
-  }, [autoBotRunning, openCountForAuto, autoDirection, placeTrade]);
-
-  const startAutoBot = useCallback(
-    (dir: ContractDirection) => {
-      const quote = getQuoteForDirection(dir);
-      if (!quote.valid) {
-        pushToast({
-          title: "Cannot Start Auto Trade",
-          description: quote.reason ?? "Invalid contract configuration",
-          variant: "danger",
-        });
-        return;
-      }
-      autoBaseStakeRef.current = quote.stake;
-      autoCurrentStakeRef.current = quote.stake;
-      autoSessionPLRef.current = 0;
-      setAutoDirection(dir);
-      setAutoBotRunning(true);
+    (_dir: ContractDirection, _overrideStake?: number, _isAuto = false): boolean => {
       pushToast({
-        title: `Auto Strategy Started (${dir})`,
-        description: `Base stake $${quote.stake.toFixed(2)} · TP $${targetProfit} · SL $${stopLoss}`,
-        variant: "gold",
+        title: "Trading is unavailable",
+        description: "Order entry is paused until a verified live market and broker provider are configured.",
+        variant: "danger",
       });
+      return false;
     },
-    [getQuoteForDirection, targetProfit, stopLoss, pushToast]
+    [pushToast]
   );
-
-  const stopAutoBot = useCallback(() => {
-    setAutoBotRunning(false);
-    pushToast({
-      title: "Auto Strategy Stopped",
-      description: `Session P/L: ${autoSessionPLRef.current >= 0 ? "+" : ""}$${autoSessionPLRef.current.toFixed(2)}`,
-      variant: "info",
-    });
-  }, [pushToast]);
 
   const ticks = useMemo(
     () => allTicksMap[selectedSymbol] ?? [],
@@ -983,80 +944,19 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [pushToast]);
 
   const resetDemoBalance = useCallback(() => {
-    demoBalanceRef.current = 10000;
-    setDemoBalance(10000);
-    setTransactions((prev) => [
-      {
-        id: createUniqueId("TX"),
-        type: "demo_reset",
-        accountType: "demo",
-        amount: 10000,
-        balanceAfter: 10000,
-        method: "Virtual Credit",
-        reference: "DEMO-RESET",
-        status: "completed",
-        timestamp: Date.now(),
-        description: "Demo Account Balance Reset to $10,000.00",
-      },
-      ...prev,
-    ]);
     pushToast({
-      title: "Demo Balance Reset",
-      description: "Your virtual balance is now $10,000.00 USD.",
-      variant: "gold",
+      title: "Demo accounts are disabled",
+      description: "A demo balance cannot be provisioned in the production account.",
+      variant: "info",
     });
   }, [pushToast]);
 
   const depositFunds = useCallback(
     (amount: number, method: string, targetAccount: AccountType) => {
-      const nextBalance =
-        targetAccount === "demo"
-          ? Number((demoBalanceRef.current + amount).toFixed(2))
-          : Number((realBalanceRef.current + amount).toFixed(2));
-
-      if (targetAccount === "demo") {
-        demoBalanceRef.current = nextBalance;
-        setDemoBalance(nextBalance);
-      } else {
-        realBalanceRef.current = nextBalance;
-        setRealBalance(nextBalance);
-      }
-
-      setTransactions((prev) => [
-        {
-          id: createUniqueId("DEP"),
-          type: "deposit",
-          accountType: targetAccount,
-          amount,
-          balanceAfter: nextBalance,
-          method,
-          reference: `PAY-${Math.floor(100000 + Math.random() * 900000)}`,
-          status: "completed",
-          timestamp: Date.now(),
-          description:
-            targetAccount === "demo"
-              ? `Demo Top-Up via ${method}`
-              : `Deposit via ${method}`,
-        },
-        ...prev,
-      ]);
-
-      setNotifications((prev) => [
-        {
-          id: createUniqueId("NTF"),
-          title: "Deposit Confirmed",
-          message: `$${amount.toFixed(2)} USD credited to your ${targetAccount.toUpperCase()} wallet via ${method}.`,
-          type: "success",
-          timestamp: Date.now(),
-          read: false,
-        },
-        ...prev,
-      ]);
-
       pushToast({
-        title: `Deposit Successful +$${amount.toFixed(2)}`,
-        description: `Credited to ${targetAccount.toUpperCase()} account via ${method}`,
-        variant: "success",
+        title: "Deposits are unavailable",
+        description: "No payment provider is configured; no funds have been received.",
+        variant: "danger",
       });
     },
     [pushToast]
@@ -1064,41 +964,9 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const withdrawFunds = useCallback(
     (amount: number, method: string, destination: string) => {
-      if (amount <= 0) {
-        return { ok: false, error: "Enter a valid withdrawal amount." };
-      }
-      if (amount > realBalanceRef.current) {
-        return {
-          ok: false,
-          error: `Insufficient Real account balance ($${realBalanceRef.current.toFixed(2)} available).`,
-        };
-      }
-      const next = Number((realBalanceRef.current - amount).toFixed(2));
-      realBalanceRef.current = next;
-      setRealBalance(next);
-      setTransactions((prev) => [
-        {
-          id: createUniqueId("WDR"),
-          type: "withdrawal",
-          accountType: "real",
-          amount: -amount,
-          balanceAfter: next,
-          method,
-          reference: destination,
-          status: "pending",
-          timestamp: Date.now(),
-          description: `Withdrawal to ${method} (${destination})`,
-        },
-        ...prev,
-      ]);
-      pushToast({
-        title: "Withdrawal Submitted",
-        description: `$${amount.toFixed(2)} USD queued for ${method}.`,
-        variant: "gold",
-      });
-      return { ok: true };
+      return { ok: false, error: "Withdrawals are unavailable until a verified payment provider is configured." };
     },
-    [pushToast]
+    []
   );
 
   const toggleTheme = useCallback(() => {
@@ -1125,9 +993,48 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setDrawings([]);
   }, []);
 
-  const updateUser = useCallback((patch: Partial<UserProfile>) => {
-    setUser((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const updateUser = useCallback(async (patch: Partial<UserProfile>) => {
+    if (!supabase || !authUserId) {
+      throw new Error("You must be signed in to update your profile.");
+    }
+    if (patch.twoFactorEnabled !== undefined || patch.kycStatus !== undefined) {
+      throw new Error("Security and identity verification must be completed through their verified providers.");
+    }
+
+    const profilePatch: {
+      display_name?: string;
+      country?: string;
+      currency?: string;
+      phone?: string;
+    } = {};
+    if (patch.name !== undefined) profilePatch.display_name = patch.name.trim();
+    if (patch.country !== undefined) profilePatch.country = patch.country.trim();
+    if (patch.currency !== undefined) profilePatch.currency = patch.currency;
+    if (patch.phone !== undefined) profilePatch.phone = patch.phone.trim();
+
+    if (Object.keys(profilePatch).length > 0) {
+      const { data, error } = await supabase
+        .from("profiles")
+        .update(profilePatch)
+        .eq("id", authUserId)
+        .select("display_name, country, currency, phone, referral_code")
+        .single();
+      if (error) throw error;
+      setUser((current) => ({
+        ...current,
+        name: data.display_name,
+        country: data.country,
+        currency: data.currency,
+        phone: data.phone,
+        referralCode: data.referral_code,
+      }));
+    }
+
+    if (patch.email !== undefined && patch.email.trim() !== user.email) {
+      const { error } = await supabase.auth.updateUser({ email: patch.email.trim() });
+      if (error) throw error;
+    }
+  }, [authUserId, user.email]);
 
   const updateLimits = useCallback((patch: Partial<ResponsibleLimits>) => {
     setLimits((prev) => ({ ...prev, ...patch }));
@@ -1139,57 +1046,69 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const markAllNotificationsRead = useCallback(() => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-  }, []);
+    if (!supabase || !authUserId) return;
+    void supabase
+      .from("notifications")
+      .update({ is_read: true, read_at: new Date().toISOString() })
+      .eq("user_id", authUserId)
+      .eq("is_read", false)
+      .then(({ error }) => {
+        if (error) {
+          pushToast({
+            title: "Notifications could not be updated",
+            description: error.message,
+            variant: "danger",
+          });
+          return;
+        }
+        setNotifications((prev) => prev.map((notification) => ({ ...notification, read: true })));
+      });
+  }, [authUserId, pushToast]);
 
   const sendChatMessage = useCallback((text: string) => {
     const clean = text.trim();
     if (!clean) return;
-    const userMsg: ChatMessage = {
-      id: createUniqueId("MSG"),
-      sender: "user",
-      author: user.name,
-      text: clean,
-      timestamp: Date.now(),
-    };
-    setChatMessages((prev) => [...prev, userMsg]);
+    if (clean.length > 5000) {
+      pushToast({ title: "Message too long", description: "Messages must be 5,000 characters or fewer.", variant: "danger" });
+      return;
+    }
+    if (!supabase || !authUserId) {
+      pushToast({ title: "Support chat unavailable", description: "Sign in and configure Supabase to send a message.", variant: "danger" });
+      return;
+    }
 
-    window.setTimeout(() => {
-      const lower = clean.toLowerCase();
-      let reply =
-        "Thank you for contacting PalOption Support. A specialist has reviewed your request and updated your ticket.";
-      if (lower.includes("deposit") || lower.includes("fund")) {
-        reply =
-          "Instant deposits are supported via M-Pesa, USDT (TRC20/ERC20), and Visa/Mastercard with 0% platform fees. Visit the Deposit page to fund your Real wallet.";
-      } else if (lower.includes("withdraw") || lower.includes("payout")) {
-        reply =
-          "Withdrawals are processed within 15 minutes via M-Pesa or USDT (TRC20) for verified accounts. Ensure your Real account balance covers the requested amount.";
-      } else if (lower.includes("auto") || lower.includes("bot") || lower.includes("multiplier")) {
-        reply =
-          "In AUTO mode, set your Target Profit, Stop Loss, and Martingale Multiplier before clicking your preferred contract direction to run an automated sequence.";
-      }
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          id: createUniqueId("MSG"),
-          sender: "support",
-          author: "PalOption Desk",
-          text: reply,
-          timestamp: Date.now(),
-        },
-      ]);
-    }, 650);
-  }, [user.name]);
+    void supabase
+      .from("support_messages")
+      .insert({ user_id: authUserId, sender: "user", message: clean })
+      .select("id, sender, message, created_at")
+      .single()
+      .then(({ data, error }) => {
+        if (error) {
+          pushToast({
+            title: "Message could not be sent",
+            description: error.message,
+            variant: "danger",
+          });
+          return;
+        }
+        setChatMessages((previous) => [...previous, {
+          id: data.id,
+          sender: "user",
+          author: user.name || "You",
+          text: data.message,
+          timestamp: new Date(data.created_at).getTime(),
+        }]);
+      });
+  }, [authUserId, pushToast, user.name]);
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    if (!supabase) {
+      throw new Error("Supabase is not configured. Sign-out is unavailable.");
+    }
+    const { error } = await supabase.auth.signOut();
+    if (error) throw error;
     setAutoBotRunning(false);
     setDrawerOpen(false);
-    setIsAuthenticated(false);
-  }, []);
-
-  const loginDemo = useCallback(() => {
-    setIsAuthenticated(true);
-    setActivePage("trade");
   }, []);
 
   const t = TRANSLATIONS[language];
@@ -1212,8 +1131,8 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLanguage,
     t,
     isAuthenticated,
+    authLoading,
     logout,
-    loginDemo,
     accountType,
     setAccountType,
     platformMode,
@@ -1243,7 +1162,6 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     addDrawing,
     clearDrawings,
     tradingMode,
-    setTradingMode,
     contractCategory,
     setContractCategory,
     stakeBasis,
@@ -1262,9 +1180,6 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setMultiplier,
     autoBotRunning,
     autoDirection,
-    setAutoDirection,
-    startAutoBot,
-    stopAutoBot,
     getQuoteForDirection,
     placeTrade,
     positions,
