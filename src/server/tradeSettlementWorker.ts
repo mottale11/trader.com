@@ -33,6 +33,7 @@ const providerUrl =
 
 let dbClient: SupabaseClient | null = null;
 const subscriptions = new Map<string, string>();
+const pendingSubscriptions = new Set<string>();
 let availableSymbols = new Set<string>();
 let instrumentDecimals = new Map<string, number>();
 let provider: WebSocket | null = null;
@@ -43,6 +44,7 @@ let reconnectTimer: NodeJS.Timeout | null = null;
 let unsubscribeControls: (() => Promise<void>) | null = null;
 let requestId = 0;
 let pendingTicks = 0;
+let droppedTicks = 0;
 let tickQueue = Promise.resolve();
 let started = false;
 let stopping = false;
@@ -109,11 +111,17 @@ async function reconcileSubscriptions(db: SupabaseClient) {
     if (!enabled.has(symbol) || !availableSymbols.has(symbol)) {
       sendProvider({ forget: subscriptionId, req_id: nextRequestId() });
       subscriptions.delete(symbol);
+      pendingSubscriptions.delete(symbol);
     }
   }
   for (const symbol of enabled) {
-    if (availableSymbols.has(symbol) && !subscriptions.has(symbol)) {
+    if (
+      availableSymbols.has(symbol) &&
+      !subscriptions.has(symbol) &&
+      !pendingSubscriptions.has(symbol)
+    ) {
       sendProvider({ ticks: symbol, subscribe: 1, req_id: nextRequestId() });
+      pendingSubscriptions.add(symbol);
     }
   }
 }
@@ -196,12 +204,19 @@ function enqueueTick(
   const symbol = tick.symbol;
   const decimals = instrumentDecimals.get(symbol);
   if (decimals === undefined || !availableSymbols.has(symbol)) return;
-  if (subscriptionId) subscriptions.set(symbol, subscriptionId);
+  if (subscriptionId) {
+    subscriptions.set(symbol, subscriptionId);
+    pendingSubscriptions.delete(symbol);
+  }
   pendingTicks += 1;
   if (pendingTicks > MAX_PENDING_TICKS) {
-    console.error("[trade-worker] Settlement queue exceeded safe limit; pausing feed.");
-    provider?.close();
-    pendingTicks = 0;
+    pendingTicks -= 1;
+    droppedTicks += 1;
+    if (droppedTicks === 1 || droppedTicks % 100 === 0) {
+      console.warn(
+        `[trade-worker] Settlement queue is backlogged; dropped ${droppedTicks} ticks.`,
+      );
+    }
     return;
   }
 
@@ -290,6 +305,7 @@ function connectProvider(db: SupabaseClient) {
   connection.on("close", () => {
     if (provider === connection) provider = null;
     subscriptions.clear();
+    pendingSubscriptions.clear();
     if (!stopping && leaseHeld && !reconnectTimer) {
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;

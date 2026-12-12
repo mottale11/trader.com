@@ -179,6 +179,9 @@ function getPaymentConfig() {
     try {
       const parsed = new URL(rawCallbackUrl);
       if (parsed.protocol === "https:" || (!isProd && parsed.protocol === "http:")) {
+        parsed.pathname = "/api/v1/payments/payhero/callback";
+        parsed.search = "";
+        parsed.hash = "";
         callbackUrl = parsed.toString();
       } else {
         return null;
@@ -291,6 +294,7 @@ function normalizeKenyanPhone(input: unknown): string | null {
   const compact = input.trim().replace(/[\s\-()]/g, "");
   const digits = compact.startsWith("+") ? compact.slice(1) : compact;
   if (/^0[17]\d{8}$/.test(digits)) return `254${digits.slice(1)}`;
+  if (/^[17]\d{8}$/.test(digits)) return `254${digits}`;
   if (/^254[17]\d{8}$/.test(digits)) return digits;
   return null;
 }
@@ -1123,6 +1127,15 @@ router.post(
       const rejectionReason = definitiveRejection
         ? providerErrorText || "PayHero rejected the STK request. Check the phone number and try again later."
         : "PayHero response was inconclusive. Do not retry until this request is reconciled.";
+      console.error(
+        "[payhero] STK Push rejected",
+        JSON.stringify({
+          httpStatus: result.httpStatus,
+          success: data?.success,
+          status: stkStatus || null,
+          message: providerErrorText || null,
+        }),
+      );
       await updateDeposit(db, deposit.id, {
         provider_status: definitiveRejection ? "FAILED" : "UNKNOWN",
         internal_status: definitiveRejection ? "FAILED" : "RECONCILIATION_REQUIRED",

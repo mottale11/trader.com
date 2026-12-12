@@ -42,7 +42,11 @@ export async function backendRequest<T>(
       typeof payload.error === "string"
         ? payload.error
         : "The request could not be completed.";
-    throw new BackendApiError(message, response.status);
+    const normalizedMessage =
+      message.includes("Failed to perform database operation")
+        ? "A database operation failed. Refresh and try again; if it continues, verify the latest Supabase migrations."
+        : message;
+    throw new BackendApiError(normalizedMessage, response.status);
   }
   return payload as T;
 }
