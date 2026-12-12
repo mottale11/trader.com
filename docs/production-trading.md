@@ -3,48 +3,44 @@
 ## Deployment boundary
 
 Vercel hosts the Vite build and request/response Express API. It does not host the
-long-lived Deriv settlement process. Run `npm run worker` on a continuously
-available worker host with automatic restart. Do not use a Vercel Function or a
-Hobby cron schedule for tick-by-tick settlement.
+long-lived Deriv settlement process. On a persistent Node host (`npm start`), the
+server automatically runs the leased settlement worker when `VERCEL !== "1"` and
+`SETTLEMENT_WORKER_MODE` is not `"external"`. On Vercel (`VERCEL=1`), run
+`npm run worker` on a continuously available worker host with automatic restart.
+Do not use a Vercel Function or a Hobby cron schedule for tick-by-tick settlement.
 
 The worker and API require server-only `SUPABASE_URL` and
-`SUPABASE_SERVICE_ROLE_KEY`. The worker also uses `DERIV_PUBLIC_WS_URL`; the
-browser uses the public `VITE_DERIV_PUBLIC_WS_URL`. Keep service-role and PayHero
-credentials out of every `VITE_` variable.
+`SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SECRET_KEY`). The worker also uses
+`DERIV_PUBLIC_WS_URL`; the browser uses the public `VITE_DERIV_PUBLIC_WS_URL`.
+Keep service-role/secret and PayHero credentials out of every `VITE_` variable.
+
+## Redis pub/sub & tick cache
+
+Configure `REDIS_URL` (standard `redis://` or TLS `rediss://`) for multi-instance
+pub/sub (`paloption:market:ticks:*`), latest-tick caching (`paloption:market:latest:*`),
+and instant admin control invalidation (`paloption:market:controls:updated`). When
+`REDIS_URL` is omitted, the server operates in single-instance memory mode with
+PostgreSQL persistence.
 
 ## Database rollout
 
-For a new Supabase project, apply `supabase/schema.sql`, then the PayHero KES
-wallet migration, then
-`supabase/migrations/20261211000000_server_authoritative_trading.sql`.
-For an existing project, verify the prior schema and PayHero migration are
-already applied before applying only the new migration. The trading migration
-creates the persistent market controls, worker lease, latest-tick state,
-idempotent trade RPCs, settlement RPC, and PayHero FX conversion record.
+For a new or existing Supabase project, apply in order:
+1. `supabase/schema.sql`
+2. `supabase/migrations/20261210000000_payhero_kes_wallet.sql`
+3. `supabase/migrations/20261211000000_server_authoritative_trading.sql`
 
-New verified PayHero deposits are converted at 125 KES per USD after PayHero
-fees are recorded separately. USD is floored to cents; any KES remainder stays
-in the KES wallet. Existing completed deposits are not retroactively converted.
+The trading migration creates persistent market controls, worker lease, latest-tick
+state, idempotent `place_server_trade` RPC, `publish_deriv_tick` tick-settlement RPC,
+`service_role` table grants, real USD account provisioning, and PayHero FX conversion
+at 125 KES per USD.
 
-## Safe activation
+## Admin controls & verification
 
-Order entry is disabled in the database by default and the client fails closed
-when worker/feed readiness cannot be verified. After applying the migration:
-
-1. Configure Supabase, PayHero, and Deriv server environment variables.
-2. Deploy the Vercel API and static frontend.
-3. Start the persistent worker and verify its lease and fresh ticks on
-   `/admin/markets`.
-4. As a `finance_admin`, enable only provider-available instruments and test
-   settlement with small stakes in a controlled environment.
-5. Enable order entry only after the worker has been observed recovering from
-   restart and reconnect scenarios.
-
-The admin API checks the `finance_admin` role in Supabase `app_metadata`; the
-browser UI is not an authorization boundary.
-
-Redis is intentionally not provisioned: the current budget-first design keeps
-one leased settlement worker and persists the latest tick per instrument in
-Supabase. The worker stops accepting work if tick persistence falls behind.
-Revisit Redis or another durable stream only if measured tick volume exceeds
-this design's safe operating limits.
+- Visit `/admin/markets` as a `finance_admin` user (`app_metadata.role = "finance_admin"`)
+  to manage persistent runtime settings (`market_data_enabled`, `orders_enabled`,
+  `tick_stale_threshold_ms`, `minimum_stake`, `maximum_stake`), per-instrument enables,
+  worker lease & Redis health, and the audit log.
+- Visit `/admin/deposits` as a `finance_admin` user to inspect and reconcile PayHero
+  M-Pesa deposits.
+- `place_server_trade` fails closed whenever `orders_enabled` is false, the worker
+  lease is expired, or the instrument's latest tick is older than `tick_stale_threshold_ms`.

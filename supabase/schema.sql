@@ -192,6 +192,10 @@ begin
   insert into public.responsible_trading_limits (user_id) values (new.id)
   on conflict (user_id) do nothing;
 
+  insert into public.trading_accounts (user_id, account_type, currency, balance, initial_balance)
+  values (new.id, 'real', 'USD', 0, 0)
+  on conflict (user_id, account_type) do nothing;
+
   return new;
 end;
 $$;
@@ -343,6 +347,21 @@ grant insert (user_id, sender, message) on public.support_messages to authentica
 grant select on public.referrals to authenticated;
 grant select on public.legal_consents to authenticated;
 grant insert (user_id, document_type, document_version) on public.legal_consents to authenticated;
+
+grant usage on schema public to service_role;
+grant select, insert, update, delete on
+  public.profiles,
+  public.user_settings,
+  public.trading_accounts,
+  public.instruments,
+  public.trade_positions,
+  public.account_transactions,
+  public.responsible_trading_limits,
+  public.notifications,
+  public.support_messages,
+  public.referrals,
+  public.legal_consents
+to service_role;
 
 -- Trigger functions are executable by the auth trigger, not by API clients.
 revoke all on function public.handle_new_user() from public, anon, authenticated;

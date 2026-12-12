@@ -25,6 +25,7 @@ import {
   UserProfile,
 } from "../types/trading";
 import { INSTRUMENTS } from "../services/marketEngine";
+import { soundEngine } from "../utils/sound";
 import { TRANSLATIONS } from "../utils/i18n";
 import { supabase } from "../lib/supabase";
 import type { Session, User as SupabaseUser } from "@supabase/supabase-js";
@@ -51,7 +52,7 @@ interface MarketDataStatus {
   reconnectCount: number;
   errorCount: number;
   lastError: string | null;
-  distribution: "browser_direct" | "in_process";
+  distribution: "browser_direct" | "in_process" | "redis_pubsub";
   singleInstanceOnly: boolean;
 }
 
@@ -72,7 +73,7 @@ function parseMarketDataStatus(value: unknown): MarketDataStatus | null {
     (status.connectedAt !== null && typeof status.connectedAt !== "string") ||
     (status.lastTickAt !== null && typeof status.lastTickAt !== "string") ||
     (status.lastError !== null && typeof status.lastError !== "string") ||
-    !["browser_direct", "in_process"].includes(status.distribution ?? "") ||
+    !["browser_direct", "in_process", "redis_pubsub"].includes(status.distribution ?? "") ||
     typeof status.singleInstanceOnly !== "boolean"
   ) {
     return null;
@@ -201,7 +202,10 @@ interface TradingContextValue {
   marketDataStatus: MarketDataStatus;
   orderEntryEnabled: boolean;
   orderEntryReason: string | null;
+  minimumStake: number;
+  maximumStake: number;
   tradeSubmitting: boolean;
+  refreshTrades: () => Promise<void>;
   priceDelta: number;
   priceDeltaPct: number;
   digitStats: DigitStat[];
@@ -345,8 +349,11 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [orderEntryReason, setOrderEntryReason] = useState<string | null>(
     "The persistent settlement worker is not running.",
   );
+  const [minimumStake, setMinimumStake] = useState(0.35);
+  const [maximumStake, setMaximumStake] = useState(5000);
   const [tradeSubmitting, setTradeSubmitting] = useState(false);
   const tradeSubmitLockRef = useRef(false);
+  const previousOpenIdsRef = useRef<Set<string>>(new Set());
 
   const requestMarketSymbol = useCallback((symbol: string) => {
     const socket = marketSocketRef.current;
@@ -876,18 +883,18 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ? Number((stake * multiplierFactor).toFixed(2))
           : cleanInput;
 
-      if (stake < 0.35) {
+      if (stake < minimumStake) {
         valid = false;
-        reason = "Minimum stake is $0.35";
-      } else if (stake > 5000) {
+        reason = `Minimum stake is $${minimumStake.toFixed(2)}`;
+      } else if (stake > maximumStake) {
         valid = false;
-        reason = "Maximum stake is $5,000.00";
+        reason = `Maximum stake is $${maximumStake.toFixed(2)}`;
       }
 
       const returnPct = Number(((multiplierFactor - 1) * 100).toFixed(2));
       return { stake, payout, returnPct, winProbPct, valid, reason };
     },
-    [stakeAmount, stakeBasis, barrierDigit]
+    [stakeAmount, stakeBasis, barrierDigit, minimumStake, maximumStake]
   );
 
   useEffect(() => {
@@ -1223,10 +1230,18 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const status = await backendRequest<{
           orderEntryEnabled: boolean;
           disabledReason: string | null;
+          minimumStake?: number;
+          maximumStake?: number;
         }>("/api/v1/trading/status");
         if (!active) return;
         setOrderEntryEnabled(status.orderEntryEnabled);
         setOrderEntryReason(status.disabledReason);
+        if (typeof status.minimumStake === "number" && Number.isFinite(status.minimumStake)) {
+          setMinimumStake(status.minimumStake);
+        }
+        if (typeof status.maximumStake === "number" && Number.isFinite(status.maximumStake)) {
+          setMaximumStake(status.maximumStake);
+        }
       } catch (error: unknown) {
         if (!active) return;
         setOrderEntryEnabled(false);
@@ -1247,6 +1262,110 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [authLoading, authUserId]);
 
   const currentBalance = accountType === "demo" ? demoBalance : realBalance;
+
+  const refreshTrades = useCallback(async () => {
+    if (!authUserId) return;
+    const response = await backendRequest<{
+      balance: number;
+      positions: Array<{
+        id: string;
+        instrument_symbol: string;
+        contract_category: ContractCategory;
+        direction: ContractDirection;
+        barrier_digit: number | null;
+        stake: number | string;
+        payout: number | string;
+        return_pct: number | string;
+        entry_price: number | string;
+        entry_digit: number;
+        entry_at: string;
+        ticks_duration: number;
+        ticks_remaining: number;
+        exit_price: number | string | null;
+        exit_digit: number | null;
+        exit_at: string | null;
+        status: "open" | "won" | "lost";
+        profit_loss: number | string;
+        is_auto: boolean;
+      }>;
+      transactions: Array<{
+        id: string;
+        transaction_type: TransactionRecord["type"];
+        amount: number | string;
+        balance_after: number | string;
+        payment_method: string | null;
+        reference: string;
+        status: TransactionRecord["status"];
+        created_at: string;
+        description: string;
+      }>;
+    }>("/api/v1/trades");
+
+    const nextPositions: Position[] = response.positions.map((row) => ({
+      id: row.id,
+      instrumentSymbol: row.instrument_symbol,
+      instrumentName: row.instrument_symbol,
+      category: row.contract_category,
+      direction: row.direction,
+      barrierDigit: row.barrier_digit ?? undefined,
+      accountType: "real",
+      stake: Number(row.stake),
+      payout: Number(row.payout),
+      returnPct: Number(row.return_pct),
+      entryPrice: String(row.entry_price),
+      entryDigit: row.entry_digit,
+      entryTime: new Date(row.entry_at).getTime(),
+      ticksDuration: row.ticks_duration,
+      ticksRemaining: row.ticks_remaining,
+      exitPrice: row.exit_price === null ? undefined : String(row.exit_price),
+      exitDigit: row.exit_digit ?? undefined,
+      exitTime: row.exit_at ? new Date(row.exit_at).getTime() : undefined,
+      status: row.status,
+      profitLoss: Number(row.profit_loss),
+      isAuto: row.is_auto,
+    }));
+
+    const previouslyOpen = previousOpenIdsRef.current;
+    for (const pos of nextPositions) {
+      if (previouslyOpen.has(pos.id) && pos.status !== "open") {
+        if (pos.status === "won") {
+          soundEngine.playWin(soundEnabled);
+          pushToast({
+            title: "Trade Won",
+            description: `${pos.instrumentSymbol} ${pos.direction} · +$${pos.profitLoss.toFixed(2)} USD (digit ${pos.exitDigit ?? "-"})`,
+            variant: "success",
+          });
+        } else {
+          soundEngine.playLoss(soundEnabled);
+          pushToast({
+            title: "Trade Settled",
+            description: `${pos.instrumentSymbol} ${pos.direction} · -$${Math.abs(pos.profitLoss).toFixed(2)} USD (digit ${pos.exitDigit ?? "-"})`,
+            variant: "danger",
+          });
+        }
+      }
+    }
+    previousOpenIdsRef.current = new Set(
+      nextPositions.filter((p) => p.status === "open").map((p) => p.id),
+    );
+
+    setPositions(nextPositions);
+    setTransactions(
+      response.transactions.map((row) => ({
+        id: row.id,
+        type: row.transaction_type,
+        accountType: "real",
+        amount: Number(row.amount),
+        balanceAfter: Number(row.balance_after),
+        method: row.payment_method ?? undefined,
+        reference: row.reference,
+        status: row.status,
+        timestamp: new Date(row.created_at).getTime(),
+        description: row.description,
+      })),
+    );
+    setRealBalance(Number(response.balance ?? 0));
+  }, [authUserId, pushToast, soundEnabled]);
 
   const placeTrade = useCallback(
     (dir: ContractDirection, overrideStake?: number, isAuto = false): boolean => {
@@ -1286,6 +1405,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
             payout: number;
             entryPrice: number;
             entryDigit: number;
+            balance?: number;
           }>("/api/v1/trades", {
             method: "POST",
             headers: { "Idempotency-Key": window.crypto.randomUUID() },
@@ -1300,21 +1420,17 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }),
           });
           accepted = true;
+          soundEngine.playOrder(soundEnabled);
+          if (typeof result.balance === "number" && Number.isFinite(result.balance)) {
+            setRealBalance(result.balance);
+          }
+          previousOpenIdsRef.current.add(result.positionId);
           pushToast({
             title: "Trade accepted",
             description: `${dir} · $${Number(result.stake).toFixed(2)} stake · entry digit ${result.entryDigit}.`,
             variant: "success",
           });
-          const { data, error } = await supabase.auth.getUser();
-          if (error || !data.user || data.user.id !== authUserId) {
-            pushToast({
-              title: "Trade accepted; refresh required",
-              description: "The server accepted the order, but account data could not be refreshed.",
-              variant: "info",
-            });
-          } else {
-            await loadAuthenticatedProfile(data.user);
-          }
+          await refreshTrades();
         } catch (error: unknown) {
           if (accepted) {
             pushToast({
@@ -1341,11 +1457,12 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       authUserId,
       barrierDigit,
       contractCategory,
-      loadAuthenticatedProfile,
       orderEntryEnabled,
       orderEntryReason,
       pushToast,
+      refreshTrades,
       selectedSymbol,
+      soundEnabled,
       stakeAmount,
       stakeBasis,
       ticksDuration,
@@ -1396,79 +1513,15 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   useEffect(() => {
-    const client = supabase;
-    if (!authUserId || !client || openPositions.length === 0) return;
+    if (!authUserId || openPositions.length === 0) return;
     let active = true;
     let refreshing = false;
-    const refreshSettledTrades = async () => {
+    const pollSettledTrades = async () => {
       if (refreshing) return;
       refreshing = true;
       try {
-        const [accountsResult, positionsResult, transactionsResult] = await Promise.all([
-          client.from("trading_accounts").select("id,account_type,balance").eq("user_id", authUserId),
-          client.from("trade_positions").select("*").eq("user_id", authUserId)
-            .order("created_at", { ascending: false }).limit(120),
-          client.from("account_transactions").select("*").eq("user_id", authUserId)
-            .order("created_at", { ascending: false }).limit(120),
-        ]);
-        if (!active) return;
-        const failure = accountsResult.error ?? positionsResult.error ?? transactionsResult.error;
-        if (failure) {
-          if (!settlementRefreshErrorRef.current) {
-            pushToast({
-              title: "Trade settlement update unavailable",
-              description: "The server has not changed your account display; refresh the page to retry.",
-              variant: "danger",
-            });
-            settlementRefreshErrorRef.current = true;
-          }
-          return;
-        }
-        settlementRefreshErrorRef.current = false;
-        const accountTypeById = new Map(
-          (accountsResult.data ?? []).map((account) => [
-            account.id,
-            account.account_type === "demo" ? "demo" as const : "real" as const,
-          ]),
-        );
-        const nextPositions = (positionsResult.data ?? []).map((row): Position => ({
-          id: row.id,
-          instrumentSymbol: row.instrument_symbol,
-          instrumentName: row.instrument_symbol,
-          category: row.contract_category,
-          direction: row.direction,
-          barrierDigit: row.barrier_digit ?? undefined,
-          accountType: accountTypeById.get(row.account_id) ?? "real",
-          stake: Number(row.stake),
-          payout: Number(row.payout),
-          returnPct: Number(row.return_pct),
-          entryPrice: String(row.entry_price),
-          entryDigit: row.entry_digit,
-          entryTime: new Date(row.entry_at).getTime(),
-          ticksDuration: row.ticks_duration,
-          ticksRemaining: row.ticks_remaining,
-          exitPrice: row.exit_price === null ? undefined : String(row.exit_price),
-          exitDigit: row.exit_digit ?? undefined,
-          exitTime: row.exit_at ? new Date(row.exit_at).getTime() : undefined,
-          status: row.status,
-          profitLoss: Number(row.profit_loss),
-          isAuto: row.is_auto,
-        }));
-        setPositions(nextPositions);
-        setTransactions((transactionsResult.data ?? []).map((row): TransactionRecord => ({
-          id: row.id,
-          type: row.transaction_type,
-          accountType: accountTypeById.get(row.account_id) ?? "real",
-          amount: Number(row.amount),
-          balanceAfter: Number(row.balance_after),
-          method: row.payment_method ?? undefined,
-          reference: row.reference,
-          status: row.status,
-          timestamp: new Date(row.created_at).getTime(),
-          description: row.description,
-        })));
-        const realAccount = (accountsResult.data ?? []).find((account) => account.account_type === "real");
-        if (realAccount) setRealBalance(Number(realAccount.balance));
+        await refreshTrades();
+        if (active) settlementRefreshErrorRef.current = false;
       } catch {
         if (active && !settlementRefreshErrorRef.current) {
           pushToast({
@@ -1483,13 +1536,13 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     };
 
-    void refreshSettledTrades();
-    const timer = window.setInterval(() => void refreshSettledTrades(), 2000);
+    void pollSettledTrades();
+    const timer = window.setInterval(() => void pollSettledTrades(), 1500);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [authUserId, openPositions.length, pushToast]);
+  }, [authUserId, openPositions.length, pushToast, refreshTrades]);
 
   const sessionStats = useMemo(() => {
     const closed = positions.filter((p) => p.status !== "open");
@@ -1724,7 +1777,10 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     marketDataStatus,
     orderEntryEnabled,
     orderEntryReason,
+    minimumStake,
+    maximumStake,
     tradeSubmitting,
+    refreshTrades,
     priceDelta,
     priceDeltaPct,
     digitStats,

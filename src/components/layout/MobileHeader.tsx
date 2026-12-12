@@ -12,6 +12,7 @@ export const MobileHeader: React.FC = () => {
     setAccountType,
     realBalance,
     currentBalance,
+    orderEntryEnabled,
     soundEnabled,
     toggleSound,
     unreadCount,
@@ -92,7 +93,7 @@ export const MobileHeader: React.FC = () => {
                   }`}
                 >
                   <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                    Real Account · Provider unavailable
+                    Real USD · {orderEntryEnabled ? "Live" : "Paused"}
                   </span>
                   <span className="font-mono-num text-[12px] font-semibold text-[var(--text-primary)]">
                     ${realBalance.toFixed(2)}

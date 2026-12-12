@@ -17,17 +17,17 @@ values
 on conflict (symbol) do nothing;
 
 alter table public.trade_positions
-  add column idempotency_key text;
+  add column if not exists idempotency_key text;
 
-create unique index trade_positions_user_idempotency_uq
+create unique index if not exists trade_positions_user_idempotency_uq
   on public.trade_positions (user_id, idempotency_key)
   where idempotency_key is not null;
 
-create table public.market_runtime_settings (
+create table if not exists public.market_runtime_settings (
   singleton boolean primary key default true check (singleton),
   market_data_enabled boolean not null default true,
-  orders_enabled boolean not null default false,
-  tick_stale_threshold_ms integer not null default 5000
+  orders_enabled boolean not null default true,
+  tick_stale_threshold_ms integer not null default 8000
     check (tick_stale_threshold_ms between 1000 and 30000),
   minimum_stake numeric(18, 2) not null default 0.35
     check (minimum_stake >= 0.35),
@@ -37,10 +37,11 @@ create table public.market_runtime_settings (
   updated_at timestamptz not null default now()
 );
 
-insert into public.market_runtime_settings (singleton) values (true)
+insert into public.market_runtime_settings (singleton, market_data_enabled, orders_enabled, tick_stale_threshold_ms)
+values (true, true, true, 8000)
 on conflict (singleton) do nothing;
 
-create table public.market_instrument_controls (
+create table if not exists public.market_instrument_controls (
   symbol text primary key references public.instruments (symbol) on delete cascade,
   enabled boolean not null default false,
   available boolean not null default false,
@@ -48,18 +49,18 @@ create table public.market_instrument_controls (
   updated_at timestamptz not null default now()
 );
 
-insert into public.market_instrument_controls (symbol)
-select symbol from public.instruments
+insert into public.market_instrument_controls (symbol, enabled)
+select symbol, true from public.instruments
 on conflict (symbol) do nothing;
 
-create table public.market_worker_lease (
+create table if not exists public.market_worker_lease (
   singleton boolean primary key default true check (singleton),
   owner_id uuid not null,
   expires_at timestamptz not null,
   heartbeat_at timestamptz not null default now()
 );
 
-create table public.market_latest_ticks (
+create table if not exists public.market_latest_ticks (
   symbol text primary key references public.instruments (symbol) on delete cascade,
   tick_id text not null,
   price numeric(20, 8) not null check (price > 0),
@@ -69,13 +70,13 @@ create table public.market_latest_ticks (
   worker_id uuid not null
 );
 
-create table public.market_worker_cursors (
+create table if not exists public.market_worker_cursors (
   symbol text primary key references public.instruments (symbol) on delete cascade,
   last_tick_id text not null,
   updated_at timestamptz not null default now()
 );
 
-create table public.market_admin_audit (
+create table if not exists public.market_admin_audit (
   id bigint generated always as identity primary key,
   actor_user_id uuid not null references public.profiles (id) on delete restrict,
   action text not null check (action in ('runtime_updated', 'instrument_updated')),
@@ -85,7 +86,7 @@ create table public.market_admin_audit (
   created_at timestamptz not null default now()
 );
 
-create table public.payhero_fx_conversions (
+create table if not exists public.payhero_fx_conversions (
   id uuid primary key default gen_random_uuid(),
   deposit_id uuid not null unique references public.payhero_deposits (id) on delete restrict,
   user_id uuid not null references public.profiles (id) on delete restrict,
@@ -107,18 +108,78 @@ alter table public.wallet_ledger_transactions
   alter column deposit_id drop not null;
 
 alter table public.wallet_ledger_transactions
-  drop constraint wallet_ledger_transactions_deposit_id_key;
+  drop constraint if exists wallet_ledger_transactions_deposit_id_key;
 
-create unique index wallet_ledger_transactions_deposit_uq
+create unique index if not exists wallet_ledger_transactions_deposit_uq
   on public.wallet_ledger_transactions (deposit_id)
   where deposit_id is not null;
 
-create index trade_positions_open_symbol_idx
+create index if not exists trade_positions_open_symbol_idx
   on public.trade_positions (instrument_symbol, entry_at)
   where status = 'open';
 
-create index account_transactions_user_type_created_idx
+create index if not exists account_transactions_user_type_created_idx
   on public.account_transactions (user_id, transaction_type, created_at desc);
+
+-- Ensure service_role has explicit access to schema tables used by backend APIs and workers
+grant usage on schema public to service_role;
+grant select, insert, update, delete on
+  public.profiles,
+  public.user_settings,
+  public.trading_accounts,
+  public.instruments,
+  public.trade_positions,
+  public.account_transactions,
+  public.responsible_trading_limits,
+  public.notifications,
+  public.support_messages,
+  public.referrals,
+  public.legal_consents
+to service_role;
+
+-- Backfill real USD accounts for existing users and ensure handle_new_user creates one on signup
+insert into public.trading_accounts (user_id, account_type, currency, balance, initial_balance)
+select p.id, 'real', 'USD', 0, 0
+from public.profiles p
+on conflict (user_id, account_type) do nothing;
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  generated_referral_code text;
+begin
+  generated_referral_code :=
+    'PO-' || upper(substr(replace(new.id::text, '-', ''), 1, 16));
+
+  insert into public.profiles (id, display_name, referral_code)
+  values (
+    new.id,
+    coalesce(
+      nullif(new.raw_user_meta_data ->> 'full_name', ''),
+      nullif(new.raw_user_meta_data ->> 'name', ''),
+      split_part(coalesce(new.email, ''), '@', 1)
+    ),
+    generated_referral_code
+  )
+  on conflict (id) do nothing;
+
+  insert into public.user_settings (user_id) values (new.id)
+  on conflict (user_id) do nothing;
+
+  insert into public.responsible_trading_limits (user_id) values (new.id)
+  on conflict (user_id) do nothing;
+
+  insert into public.trading_accounts (user_id, account_type, currency, balance, initial_balance)
+  values (new.id, 'real', 'USD', 0, 0)
+  on conflict (user_id, account_type) do nothing;
+
+  return new;
+end;
+$$;
 
 alter table public.market_runtime_settings enable row level security;
 alter table public.market_instrument_controls enable row level security;
@@ -193,6 +254,7 @@ set search_path = ''
 as $$
 declare
   runtime public.market_runtime_settings%rowtype;
+  existing_tick public.market_latest_ticks%rowtype;
   cursor_updated boolean := false;
   position_row public.trade_positions%rowtype;
   won boolean;
@@ -205,9 +267,11 @@ begin
     raise exception using errcode = 'P0001', message = 'WORKER_LEASE_LOST';
   end if;
 
-  if not exists (
-    select 1 from public.market_runtime_settings s where s.singleton = true
-  ) then
+  select * into runtime
+  from public.market_runtime_settings
+  where singleton = true;
+
+  if not found then
     raise exception using errcode = 'P0001', message = 'MARKET_SETTINGS_MISSING';
   end if;
   if not exists (
@@ -220,23 +284,26 @@ begin
     return false;
   end if;
 
-  select * into runtime
-  from public.market_runtime_settings
-  where singleton = true;
-
-  if not found then
-    raise exception using errcode = 'P0001', message = 'MARKET_SETTINGS_MISSING';
-  end if;
   if p_price <= 0 or p_digit < 0 or p_digit > 9
      or p_tick_id is null or length(p_tick_id) = 0 or length(p_tick_id) > 160 then
     raise exception using errcode = '22023', message = 'INVALID_TICK';
   end if;
-  if p_received_at > now() + interval '1 second'
+
+  -- Ignore stale or slightly skewed ticks safely instead of crashing the worker
+  if p_received_at > now() + interval '5 seconds'
      or p_received_at < now() - (runtime.tick_stale_threshold_ms * interval '1 millisecond')
-     or p_epoch_at > now() + interval '1 second'
-     or p_epoch_at < now() - (runtime.tick_stale_threshold_ms * interval '1 millisecond') then
-    raise exception using errcode = 'P0001', message = 'STALE_TICK';
+     or p_epoch_at > now() + interval '5 seconds'
+     or p_epoch_at < now() - interval '30 seconds' then
+    return false;
   end if;
+
+  select * into existing_tick
+  from public.market_latest_ticks t
+  where t.symbol = p_symbol;
+  if found and p_epoch_at <= existing_tick.epoch_at then
+    return false;
+  end if;
+
   insert into public.market_worker_cursors (symbol, last_tick_id)
   values (p_symbol, p_tick_id)
   on conflict (symbol) do update
@@ -266,6 +333,10 @@ begin
     order by p.entry_at, p.id
     for update
   loop
+    if p_epoch_at <= position_row.entry_at then
+      continue;
+    end if;
+
     if position_row.ticks_remaining > 1 then
       update public.trade_positions
       set ticks_remaining = ticks_remaining - 1
@@ -314,6 +385,19 @@ begin
          position_row.payout, new_balance, 'TRADE-PAYOUT-' || position_row.id::text,
          'Server-settled trade payout');
     end if;
+
+    insert into public.notifications (user_id, title, message, type)
+    values (
+      position_row.user_id,
+      case when won then 'Trade Won' else 'Trade Settled' end,
+      position_row.instrument_symbol || ' ' || position_row.direction ||
+      ' settled at digit ' || p_digit::text ||
+      case when won
+        then ' (+$' || to_char(position_row.payout - position_row.stake, 'FM999999990.00') || ')'
+        else ' (-$' || to_char(position_row.stake, 'FM999999990.00') || ')'
+      end,
+      case when won then 'success' else 'danger' end
+    );
   end loop;
 
   return true;
@@ -449,6 +533,10 @@ begin
     raise exception using errcode = 'P0001', message = 'STAKE_OUT_OF_RANGE';
   end if;
   payout_amount := round(stake_amount * factor, 2);
+
+  insert into public.trading_accounts (user_id, account_type, currency, balance, initial_balance)
+  values (p_user_id, 'real', 'USD', 0, 0)
+  on conflict (user_id, account_type) do nothing;
 
   select * into account_row from public.trading_accounts a
   where a.user_id = p_user_id and a.account_type = 'real' and a.currency = 'USD'
@@ -755,7 +843,7 @@ begin
 end;
 $$;
 
-drop function public.get_payhero_kes_balance(uuid);
+drop function if exists public.get_payhero_kes_balance(uuid);
 
 create function public.get_payhero_kes_balance(p_user_id uuid)
 returns numeric

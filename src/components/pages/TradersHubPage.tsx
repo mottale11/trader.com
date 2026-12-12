@@ -12,6 +12,7 @@ import { useTrading } from "../../context/TradingContext";
 export const TradersHubPage: React.FC = () => {
   const {
     realBalance,
+    orderEntryEnabled,
     setActivePage,
     setMobileTab,
     setPlatformMode,
@@ -36,7 +37,7 @@ export const TradersHubPage: React.FC = () => {
               Trader's Hub
             </h1>
             <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
-              Account data is loading from your profile. Trading and funding remain unavailable until providers are configured.
+              Fund your USD trading wallet via M-Pesa (PayHero) and trade live Deriv synthetic indices settled server-side.
             </p>
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
@@ -65,12 +66,18 @@ export const TradersHubPage: React.FC = () => {
                     Real USD Wallet
                   </div>
                   <div className="text-[12px] text-[var(--text-muted)]">
-                    Broker connection not configured
+                    {orderEntryEnabled ? "Server-authoritative settlement active" : "Waiting for settlement worker"}
                   </div>
                 </div>
               </div>
-              <span className="px-3 py-1 rounded-lg text-[12px] font-semibold border border-[var(--border-main)] text-[var(--text-muted)]">
-                Broker pending
+              <span
+                className={`px-3 py-1 rounded-lg text-[12px] font-semibold border ${
+                  orderEntryEnabled
+                    ? "border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success)]"
+                    : "border-[var(--border-main)] text-[var(--text-muted)]"
+                }`}
+              >
+                {orderEntryEnabled ? "Trading live" : "Paused"}
               </span>
             </div>
 
@@ -138,7 +145,7 @@ export const TradersHubPage: React.FC = () => {
         {/* Live Synthetic Market Watchlist */}
         <div>
           <h2 className="text-[15px] font-semibold text-[var(--text-primary)] mb-3">
-            Market Data Preview (Simulated)
+            Live Deriv Synthetic Markets
           </h2>
           <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] overflow-hidden">
             <div className="overflow-x-auto">

@@ -225,7 +225,7 @@ export const SettingsPage: React.FC = () => {
                   Identity verification: {user.kycStatus}
                 </div>
                 <div className="text-[12px] text-[var(--text-secondary)]">
-                  A verification provider has not been configured. Real-money deposits, withdrawals, and trading remain unavailable.
+                  M-Pesa deposits via PayHero and server-settled trading are active. Automated KYC identity verification is not yet connected; withdrawals remain disabled.
                 </div>
               </div>
             </div>

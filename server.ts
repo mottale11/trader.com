@@ -7,6 +7,8 @@ import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { payHeroRouter, startPayHeroReconciler } from "./src/server/payhero";
 import { DerivMarketDataService } from "./src/server/derivMarketData";
 import { tradingRouter } from "./src/server/tradingApi";
+import { startSettlementWorker, stopSettlementWorker } from "./src/server/tradeSettlementWorker";
+import { closeRedis, getRedisHealth } from "./src/server/redisClient";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,7 +39,12 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 app.get("/api/health", (_req, res) => {
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
+  res.json({
+    status: "ok",
+    timestamp: new Date().toISOString(),
+    redis: getRedisHealth(),
+    market: marketData.getStatus(),
+  });
 });
 
 app.get("/api/market/status", (_req, res) => {
@@ -123,12 +130,16 @@ async function startServer() {
     console.log(`PalOption server listening on port ${PORT}`);
     startPayHeroReconciler();
     marketData.start();
+    if (process.env.SETTLEMENT_WORKER_MODE?.trim().toLowerCase() !== "external") {
+      void startSettlementWorker();
+    }
   });
 }
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     marketData.stop();
+    void stopSettlementWorker().finally(() => closeRedis());
     httpServer.close();
   });
 }

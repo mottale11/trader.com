@@ -35,6 +35,8 @@ export const ExecutionPanel: React.FC = () => {
     placeTrade,
     orderEntryEnabled,
     orderEntryReason,
+    minimumStake,
+    maximumStake,
     tradeSubmitting,
     sessionStats,
     t,
@@ -46,7 +48,7 @@ export const ExecutionPanel: React.FC = () => {
   };
 
   const adjustStake = (delta: number) => {
-    const next = Math.max(0.35, Math.min(5000, Number((stakeAmount + delta).toFixed(2))));
+    const next = Math.max(minimumStake, Math.min(maximumStake, Number((stakeAmount + delta).toFixed(2))));
     setStakeAmount(next);
   };
 
@@ -75,9 +77,16 @@ export const ExecutionPanel: React.FC = () => {
       className="hidden md:flex flex-col w-[308px] lg:w-[330px] bg-[var(--bg-secondary)] border-l border-[var(--border-main)] shrink-0 min-h-0"
     >
       <div className="flex-1 overflow-y-auto thin-scrollbar p-3.5 space-y-3">
-        <div role="status" className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] p-2.5 text-[11px] leading-5 text-[var(--danger)]">
+        <div
+          role="status"
+          className={`rounded-lg border p-2.5 text-[11px] leading-5 ${
+            orderEntryEnabled
+              ? "border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success)]"
+              : "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger)]"
+          }`}
+        >
           {orderEntryEnabled
-            ? "Trades are submitted to and settled by the server."
+            ? "Live server-authoritative execution & tick settlement active."
             : `Order entry is paused. ${orderEntryReason ?? "Settlement worker unavailable."}`}
         </div>
 
@@ -180,8 +189,8 @@ export const ExecutionPanel: React.FC = () => {
               <input
                 type="number"
                 step="0.5"
-                min="0.35"
-                max="5000"
+                min={minimumStake}
+                max={maximumStake}
                 aria-label="Stake or payout amount"
                 value={stakeAmount}
                 onChange={(e) => setStakeAmount(Number(e.target.value))}
@@ -200,9 +209,9 @@ export const ExecutionPanel: React.FC = () => {
           </div>
 
           {/* Min/Max Validation Notice */}
-          {(leftQuote.stake < 0.35 || leftQuote.stake > 5000) && (
+          {(leftQuote.stake < minimumStake || leftQuote.stake > maximumStake) && (
             <p className="text-[11px] text-[var(--danger)] font-medium">
-              Stake must be between $0.35 and $5,000.00 USD.
+              Stake must be between ${minimumStake.toFixed(2)} and ${maximumStake.toFixed(2)} USD.
             </p>
           )}
 

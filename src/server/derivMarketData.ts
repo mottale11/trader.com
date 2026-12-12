@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { PREFERRED_MARKET_SYMBOLS } from "../services/marketEngine";
 import type { Instrument, TickPoint } from "../types/trading";
+import { getRedisHealth, type RedisHealth } from "./redisClient";
 
 const INITIAL_SYMBOLS = new Set<string>(PREFERRED_MARKET_SYMBOLS);
 const DEFAULT_WS_URL = "wss://api.derivws.com/trading/v1/options/ws/public";
@@ -68,8 +69,9 @@ export interface DerivMarketStatus {
   reconnectCount: number;
   errorCount: number;
   lastError: string | null;
-  distribution: "in_process";
-  singleInstanceOnly: true;
+  distribution: "in_process" | "redis_pubsub";
+  singleInstanceOnly: boolean;
+  redis?: RedisHealth;
 }
 
 export function decimalsFromPipSize(pipSize: unknown): number | null {
@@ -286,6 +288,7 @@ export class DerivMarketDataService {
       status = "connecting";
     }
 
+    const redis = getRedisHealth();
     return {
       provider: "deriv",
       enabled,
@@ -298,8 +301,9 @@ export class DerivMarketDataService {
       reconnectCount: this.reconnectCount,
       errorCount: this.errorCount,
       lastError: this.lastError,
-      distribution: "in_process",
-      singleInstanceOnly: true,
+      distribution: redis.connected ? "redis_pubsub" : "in_process",
+      singleInstanceOnly: !redis.connected,
+      redis,
     };
   }
 

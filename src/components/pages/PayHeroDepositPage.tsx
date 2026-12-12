@@ -84,7 +84,7 @@ const statusStyle: Record<DepositStatus, string> = {
 };
 
 export const PayHeroDepositPage: React.FC = () => {
-  const { setActivePage } = useTrading();
+  const { setActivePage, refreshTrades } = useTrading();
   const [config, setConfig] = useState<DepositConfig | null>(null);
   const [deposits, setDeposits] = useState<Deposit[]>([]);
   const [activeDeposit, setActiveDeposit] = useState<Deposit | null>(null);
@@ -164,6 +164,7 @@ export const PayHeroDepositPage: React.FC = () => {
           } : previous,
         );
         setDeposits(refreshed.deposits);
+        void refreshTrades();
       }
     } catch {
       setError("Could not refresh payment status. Your payment has not been declared successful.");
@@ -212,6 +213,7 @@ export const PayHeroDepositPage: React.FC = () => {
                 } : previous,
               );
               setDeposits(refreshed.deposits);
+              void refreshTrades();
             }
           }
         }

@@ -33,6 +33,7 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
     setAccountType,
     realBalance,
     currentBalance,
+    orderEntryEnabled,
     soundEnabled,
     toggleSound,
     theme,
@@ -226,7 +227,9 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
                     <div className="text-[13px] font-semibold text-[var(--text-primary)]">
                       Real USD Account
                     </div>
-                    <div className="text-[11px] text-[var(--text-muted)]">Broker connection unavailable</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {orderEntryEnabled ? "Server settlement active" : "Settlement worker pending"}
+                    </div>
                   </div>
                 </div>
                 <span className="font-mono-num text-[13px] font-semibold text-[var(--text-primary)]">

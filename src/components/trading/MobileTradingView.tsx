@@ -25,12 +25,16 @@ export const MobileTradingView: React.FC = () => {
     setStakeAmount,
     barrierDigit,
     setBarrierDigit,
+    ticksDuration,
+    setTicksDuration,
     autoBotRunning,
     autoDirection,
     getQuoteForDirection,
     placeTrade,
     orderEntryEnabled,
     orderEntryReason,
+    minimumStake,
+    maximumStake,
     tradeSubmitting,
     sessionStats,
     t,
@@ -110,9 +114,16 @@ export const MobileTradingView: React.FC = () => {
 
       {/* Mobile Trading Controls */}
       <div className="px-3 pt-3 space-y-2.5">
-        <div role="status" className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] p-2.5 text-[11px] leading-5 text-[var(--danger)]">
+        <div
+          role="status"
+          className={`rounded-lg border p-2.5 text-[11px] leading-5 ${
+            orderEntryEnabled
+              ? "border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success)]"
+              : "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger)]"
+          }`}
+        >
           {orderEntryEnabled
-            ? "Trades are submitted to and settled by the server."
+            ? "Live server-authoritative execution & tick settlement active."
             : `Order entry is paused. ${orderEntryReason ?? "Settlement worker unavailable."}`}
         </div>
 
@@ -151,7 +162,7 @@ export const MobileTradingView: React.FC = () => {
           <button
             type="button"
             onClick={() =>
-              setStakeAmount(Math.max(0.35, Number((stakeAmount - 1).toFixed(2))))
+              setStakeAmount(Math.max(minimumStake, Number((stakeAmount - 1).toFixed(2))))
             }
             aria-label="Decrease stake"
             className="w-11 h-12 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] flex items-center justify-center text-[var(--text-primary)] shrink-0"
@@ -179,8 +190,8 @@ export const MobileTradingView: React.FC = () => {
               <input
                 type="number"
                 step="0.5"
-                min="0.35"
-                max="5000"
+                min={minimumStake}
+                max={maximumStake}
                 aria-label="Stake amount"
                 value={stakeAmount}
                 onChange={(e) => setStakeAmount(Number(e.target.value))}
@@ -192,13 +203,42 @@ export const MobileTradingView: React.FC = () => {
           <button
             type="button"
             onClick={() =>
-              setStakeAmount(Math.min(5000, Number((stakeAmount + 1).toFixed(2))))
+              setStakeAmount(Math.min(maximumStake, Number((stakeAmount + 1).toFixed(2))))
             }
             aria-label="Increase stake"
             className="w-11 h-12 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)] flex items-center justify-center text-[var(--text-primary)] shrink-0"
           >
             <Plus className="w-4 h-4" />
           </button>
+        </div>
+
+        {(leftQuote.stake < minimumStake || leftQuote.stake > maximumStake) && (
+          <p className="text-[11px] text-[var(--danger)] font-medium">
+            Stake must be between ${minimumStake.toFixed(2)} and ${maximumStake.toFixed(2)} USD.
+          </p>
+        )}
+
+        {/* Tick Duration Strip */}
+        <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
+          <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+            Tick Duration
+          </span>
+          <div className="flex items-center gap-1">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => setTicksDuration(n)}
+                className={`px-2.5 py-1 rounded-md font-mono-num text-[11px] font-bold transition-colors ${
+                  ticksDuration === n
+                    ? "bg-[var(--gold-primary)] text-[#111318]"
+                    : "bg-[var(--bg-input)] text-[var(--text-secondary)]"
+                }`}
+              >
+                {n}T
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Quick Stake Presets */}
