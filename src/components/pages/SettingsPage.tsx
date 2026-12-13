@@ -3,6 +3,7 @@ import { ArrowLeft, CheckCircle2, KeyRound, Shield, Sliders, User } from "lucide
 import { useTrading } from "../../context/TradingContext";
 import { LanguageCode } from "../../types/trading";
 import { requireSupabase } from "../../lib/supabase";
+import { reportClientError } from "../../lib/backendApi";
 
 type SettingsTab = "personal" | "security" | "verification" | "preferences";
 
@@ -38,7 +39,7 @@ export const SettingsPage: React.FC = () => {
     } catch (error) {
       pushToast({
         title: "Profile update failed",
-        description: error instanceof Error ? error.message : "The profile could not be updated.",
+        description: reportClientError("Profile update failed", error, "Your profile could not be updated. Please try again."),
         variant: "danger",
       });
     }
@@ -58,7 +59,7 @@ export const SettingsPage: React.FC = () => {
     } catch (error) {
       pushToast({
         title: "Password reset failed",
-        description: error instanceof Error ? error.message : "Could not request a password reset.",
+        description: reportClientError("Password reset request failed", error, "We could not request a password reset. Please try again."),
         variant: "danger",
       });
     }
@@ -225,7 +226,7 @@ export const SettingsPage: React.FC = () => {
                   Identity verification: {user.kycStatus}
                 </div>
                 <div className="text-[12px] text-[var(--text-secondary)]">
-                  M-Pesa deposits use PayHero STK Push. M-Pesa withdrawals are submitted as manual admin requests; other payment methods are coming soon.
+                  M-Pesa deposits use Safaricom Daraja STK Push. M-Pesa withdrawals are submitted as manual admin requests; other payment methods are coming soon.
                 </div>
               </div>
             </div>

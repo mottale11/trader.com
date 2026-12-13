@@ -32,8 +32,8 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
     accountType,
     setAccountType,
     realBalance,
+    demoBalance,
     currentBalance,
-    orderEntryEnabled,
     soundEnabled,
     toggleSound,
     theme,
@@ -210,6 +210,27 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
               <button
                 type="button"
                 onClick={() => {
+                  setAccountType("demo");
+                  setAccountMenuOpen(false);
+                }}
+                className={`mb-1 flex w-full items-center justify-between rounded-lg p-2.5 transition-colors ${
+                  accountType === "demo"
+                    ? "border border-[var(--gold-border)] bg-[var(--gold-tint)]"
+                    : "hover:bg-[var(--bg-elevated)]"
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[var(--gold-tint)] text-xs font-bold text-[var(--gold-primary)]">D</span>
+                  <div className="text-left">
+                    <div className="text-[13px] font-semibold text-[var(--text-primary)]">Demo trial wallet</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">Server-settled with verified Deriv ticks</div>
+                  </div>
+                </div>
+                <span className="font-mono-num text-[13px] font-semibold text-[var(--text-primary)]">${demoBalance.toFixed(2)}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setAccountType("real");
                   setAccountMenuOpen(false);
                 }}
@@ -225,10 +246,10 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
                   </span>
                   <div className="text-left">
                     <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                      Real USD Account
+                      Real USD wallet
                     </div>
                     <div className="text-[11px] text-[var(--text-muted)]">
-                      {orderEntryEnabled ? "Server settlement active" : "Settlement worker pending"}
+                      Real-money orders, deposits, and manual withdrawals
                     </div>
                   </div>
                 </div>

@@ -1,3 +1,2 @@
-// The cashier's only active deposit method is M-Pesa through PayHero STK Push.
-// Keep this alias for any remaining imports so card/crypto fields cannot collect data.
-export { PayHeroDepositPage as DepositPage } from "./PayHeroDepositPage";
+// Keep the existing import name as an alias for the active Daraja cashier.
+export { MpesaDepositPage as DepositPage } from "./MpesaDepositPage";

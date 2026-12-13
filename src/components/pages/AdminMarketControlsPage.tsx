@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, Database, RefreshCw, Save, ShieldAlert } from "lucide-react";
+import { Activity, ArrowLeft, RefreshCw, Save, ShieldAlert } from "lucide-react";
 import { BackendApiError, backendRequest } from "../../lib/backendApi";
 
 interface RuntimeSettings {
@@ -21,15 +21,6 @@ interface MarketControl {
   latestTick: { price: number; digit: number; received_at: string } | null;
 }
 
-interface RedisHealth {
-  configured: boolean;
-  enabled: boolean;
-  connected: boolean;
-  status: string;
-  mode: "redis" | "memory";
-  lastError: string | null;
-}
-
 interface AuditEntry {
   id: number;
   action: string;
@@ -39,11 +30,18 @@ interface AuditEntry {
 
 interface AdminMarketData {
   settings: RuntimeSettings;
-  worker: { owner_id: string; expires_at: string; heartbeat_at: string } | null;
-  redis?: RedisHealth;
   openPositionsCount?: number;
   recentAudit?: AuditEntry[];
   markets: MarketControl[];
+}
+
+interface SettlementSummary {
+  processor: { status: "online" | "waiting"; lastSuccessfulAt: string | null; averageDurationMs: number | null };
+  pendingTrades: number;
+  failedSettlements: number;
+  retryCount: number;
+  derivHistoryErrors: number;
+  pending: Array<{ id: string; account_type: "demo" | "real"; expires_at: string | null; settlement_state: string; settlement_attempt_count: number; settlement_last_error: string | null }>;
 }
 
 function errorText(error: unknown) {
@@ -55,15 +53,21 @@ function errorText(error: unknown) {
 
 export const AdminMarketControlsPage: React.FC = () => {
   const [data, setData] = useState<AdminMarketData | null>(null);
+  const [settlements, setSettlements] = useState<SettlementSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingSymbol, setSavingSymbol] = useState<string | null>(null);
+  const [retryingSettlement, setRetryingSettlement] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const result = await backendRequest<AdminMarketData>("/api/v1/admin/markets");
+    const [result, settlementResult] = await Promise.all([
+      backendRequest<AdminMarketData>("/api/v1/admin/markets"),
+      backendRequest<SettlementSummary>("/api/v1/admin/settlements"),
+    ]);
     setData(result);
+    setSettlements(settlementResult);
     setError(null);
   }, []);
 
@@ -139,9 +143,20 @@ export const AdminMarketControlsPage: React.FC = () => {
     }
   };
 
-  const workerReady = Boolean(
-    data?.worker && Date.parse(data.worker.expires_at) > Date.now(),
-  );
+  const retrySettlement = async (positionId: string) => {
+    setRetryingSettlement(positionId);
+    setError(null);
+    setNotice(null);
+    try {
+      await backendRequest(`/api/v1/admin/settlements/${encodeURIComponent(positionId)}/retry`, { method: "POST" });
+      setNotice("Trade settlement queued for retry.");
+      await load();
+    } catch (retryError: unknown) {
+      setError(errorText(retryError));
+    } finally {
+      setRetryingSettlement(null);
+    }
+  };
 
   return (
     <section className="min-h-full flex-1 overflow-y-auto bg-[var(--bg-main)] p-4 text-[var(--text-primary)] md:p-8">
@@ -161,7 +176,7 @@ export const AdminMarketControlsPage: React.FC = () => {
             </p>
             <h1 className="mt-1 text-2xl font-bold">Market controls</h1>
             <p className="mt-1 text-sm text-[var(--text-secondary)]">
-              Persistent provider, Redis pub/sub, risk and order-entry settings.
+              Real and demo order controls, Deriv verification, and serverless settlement monitoring.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -208,34 +223,24 @@ export const AdminMarketControlsPage: React.FC = () => {
               <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-secondary)] p-4">
                 <div className="flex items-center gap-2 text-sm font-semibold">
                   <Activity className="h-4 w-4 text-[var(--gold-primary)]" />
-                  Settlement worker
+                  Scheduled settlement processor
                 </div>
-                <p className={`mt-2 text-sm font-semibold ${workerReady ? "text-[var(--success)]" : "text-[var(--warning)]"}`}>
-                  {workerReady ? `Lease active (${data.openPositionsCount ?? 0} open)` : "Not running"}
+                <p className={`mt-2 text-sm font-semibold ${settlements?.processor.status === "online" ? "text-[var(--success)]" : "text-[var(--warning)]"}`}>
+                  {settlements?.processor.status === "online" ? "Cron processor online" : "Waiting for cron heartbeat"}
                 </p>
                 <p className="mt-1 break-all text-xs text-[var(--text-muted)]">
-                  {data.worker ? `Lease expires ${new Date(data.worker.expires_at).toLocaleString()}` : "Order entry remains unavailable until a persistent worker acquires the lease."}
+                  {settlements?.processor.lastSuccessfulAt ? `Last successful run ${new Date(settlements.processor.lastSuccessfulAt).toLocaleString()}` : "Configure Supabase Cron and the protected settlement endpoint."}
                 </p>
               </div>
               <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-secondary)] p-4">
                 <div className="flex items-center gap-2 text-sm font-semibold">
-                  <Database className="h-4 w-4 text-[var(--gold-primary)]" />
-                  Redis bus & cache
+                  <Activity className="h-4 w-4 text-[var(--gold-primary)]" />
+                  Settlement queue
                 </div>
-                <p className={`mt-2 text-sm font-semibold ${data.redis?.connected ? "text-[var(--success)]" : "text-[var(--text-secondary)]"}`}>
-                  {data.redis?.connected
-                    ? "Connected (redis_pubsub)"
-                    : data.redis?.configured
-                      ? `Fallback (${data.redis.status})`
-                      : "Single-node memory mode"}
-                </p>
                 <p className="mt-1 break-all text-xs text-[var(--text-muted)]">
-                  {data.redis?.lastError
-                    ? data.redis.lastError
-                    : data.redis?.connected
-                      ? "Live tick pub/sub and instant control invalidation active."
-                      : "Set REDIS_URL in backend environment to enable multi-instance pub/sub."}
+                  {settlements?.pendingTrades ?? 0} pending · {settlements?.retryCount ?? 0} retries · {settlements?.failedSettlements ?? 0} needs review
                 </p>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">Deriv history errors: {settlements?.derivHistoryErrors ?? 0} · Avg run: {settlements?.processor.averageDurationMs ?? "—"} ms</p>
               </div>
               <div className="rounded-xl border border-[var(--warning)]/40 bg-[var(--warning)]/10 p-4 text-sm">
                 <div className="flex items-center gap-2 font-semibold text-[var(--warning)]">
@@ -243,10 +248,24 @@ export const AdminMarketControlsPage: React.FC = () => {
                   Safe launch gate
                 </div>
                 <p className="mt-2 text-xs leading-5 text-[var(--text-secondary)]">
-                  Orders can only be accepted when explicitly enabled here and a live settlement worker has a valid lease and fresh quote. The database enforces both conditions.
+                  Real and demo orders use a server-verified Deriv entry tick and an exact historical expiry tick. Wins and losses are posted atomically to the selected wallet.
                 </p>
               </div>
             </div>
+
+            {settlements && settlements.pending.some((trade) => trade.settlement_state === "failed" || trade.settlement_state === "manual_review") && (
+              <div className="overflow-hidden rounded-xl border border-[var(--border-main)] bg-[var(--bg-secondary)]">
+                <div className="border-b border-[var(--border-main)] p-4"><h2 className="font-semibold">Trade settlements needing review</h2><p className="mt-1 text-xs text-[var(--text-muted)]">Review the provider error before retrying. The retry fetches a new authoritative Deriv history response.</p></div>
+                <div className="divide-y divide-[var(--border-subtle)]">
+                  {settlements.pending.filter((trade) => trade.settlement_state === "failed" || trade.settlement_state === "manual_review").map((trade) => (
+                    <div key={trade.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+                      <div><div className="font-mono-num font-semibold">{trade.id}</div><div className="mt-1 text-[var(--text-muted)]">{trade.account_type} wallet · {trade.settlement_state} · attempt {trade.settlement_attempt_count} · {trade.settlement_last_error ?? "No recorded error"}</div></div>
+                      <button type="button" onClick={() => void retrySettlement(trade.id)} disabled={retryingSettlement === trade.id} className="rounded-lg border border-[var(--border-main)] px-3 py-2 font-semibold disabled:opacity-50">{retryingSettlement === trade.id ? "Queueing…" : "Retry settlement"}</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-secondary)] p-4">
               <h2 className="font-semibold">Runtime settings</h2>
@@ -333,7 +352,7 @@ export const AdminMarketControlsPage: React.FC = () => {
               <div className="border-b border-[var(--border-main)] p-4">
                 <h2 className="font-semibold">Instrument controls</h2>
                 <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  Newly discovered instruments stay disabled until explicitly enabled.
+                  Browser charts subscribe directly to Deriv. The server verifies market status and entry prices separately.
                 </p>
               </div>
               <div className="divide-y divide-[var(--border-subtle)]">
@@ -344,8 +363,7 @@ export const AdminMarketControlsPage: React.FC = () => {
                         {market.name ? `${market.name} (${market.symbol})` : market.symbol}
                       </div>
                       <div className="mt-1 text-xs text-[var(--text-muted)]">
-                        {market.available ? "Provider available" : "Waiting for worker discovery"}
-                        {market.latestTick && ` · Price ${market.latestTick.price} (digit ${market.latestTick.digit}) · ${new Date(market.latestTick.received_at).toLocaleTimeString()}`}
+                        {market.available ? "Enabled for server-side provider verification" : "Unavailable"}
                       </div>
                     </div>
                     <label className="flex items-center gap-2 text-sm">

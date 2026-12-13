@@ -4,11 +4,9 @@ import { createServer } from "node:http";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
-import { payHeroRouter, startPayHeroReconciler } from "./src/server/payhero";
-import { DerivMarketDataService } from "./src/server/derivMarketData";
-import { tradingRouter } from "./src/server/tradingApi";
-import { startSettlementWorker, stopSettlementWorker } from "./src/server/tradeSettlementWorker";
-import { closeRedis, getRedisHealth } from "./src/server/redisClient";
+import { payHeroRouter } from "./src/server/payhero";
+import { mpesaDarajaRouter } from "./src/server/mpesaDaraja";
+import { runDueTradeSettlementSweep, tradingRouter } from "./src/server/tradingApi";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,9 +15,9 @@ export const app = express();
 export default app;
 const PORT = Number(process.env.PORT) || 3000;
 const httpServer = createServer(app);
-const marketData = new DerivMarketDataService(httpServer);
 
 app.use(express.json({ limit: "1mb" }));
+app.use(mpesaDarajaRouter);
 app.use(payHeroRouter);
 app.use(tradingRouter);
 
@@ -37,28 +35,6 @@ function getGeminiClient(): GoogleGenAI | null {
     },
   });
 }
-
-app.get("/api/health", (_req, res) => {
-  res.json({
-    status: "ok",
-    timestamp: new Date().toISOString(),
-    redis: getRedisHealth(),
-    market: marketData.getStatus(),
-  });
-});
-
-app.get("/api/market/status", (_req, res) => {
-  res.json(marketData.getStatus());
-});
-
-app.get("/api/market/health", (_req, res) => {
-  const status = marketData.getStatus();
-  res.status(status.status === "live" ? 200 : 503).json(status);
-});
-
-app.get("/api/market/symbols", (_req, res) => {
-  res.json({ instruments: marketData.getInstruments() });
-});
 
 app.post("/api/ai/analyze", async (req, res) => {
   const { prompt, context } = req.body ?? {};
@@ -128,22 +104,22 @@ async function startServer() {
 
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Traderprofx server listening on port ${PORT}`);
-    startPayHeroReconciler();
-    marketData.start();
-    if (process.env.SETTLEMENT_WORKER_MODE?.trim().toLowerCase() !== "external") {
-      void startSettlementWorker();
-    }
   });
 }
 
+let settlementTimer: NodeJS.Timeout | null = null;
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
-    marketData.stop();
-    void stopSettlementWorker().finally(() => closeRedis());
+    if (settlementTimer) clearInterval(settlementTimer);
     httpServer.close();
   });
 }
 
 if (process.env.VERCEL !== "1") {
+  settlementTimer = setInterval(() => {
+    void runDueTradeSettlementSweep();
+  }, 15_000);
+  settlementTimer.unref();
   void startServer();
 }

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { ArrowRight, Eye, EyeOff, KeyRound, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
 import { requireSupabase, supabase } from "../../lib/supabase";
 import { TraderprofxLogo } from "../ui/TraderprofxLogo";
+import { reportClientError } from "../../lib/backendApi";
 
 export const AdminLoginPage: React.FC = () => {
   const [email, setEmail] = useState("");
@@ -44,7 +45,7 @@ export const AdminLoginPage: React.FC = () => {
 
       window.location.assign("/admin/dashboard");
     } catch (authError) {
-      setError(authError instanceof Error ? authError.message : "Could not sign in.");
+      setError(reportClientError("Admin sign-in failed", authError, "Unable to sign in. Check your email and password, then try again."));
     } finally {
       setLoading(false);
     }
@@ -74,7 +75,7 @@ export const AdminLoginPage: React.FC = () => {
             <p className="mt-2 text-sm leading-6 text-white/50">Use your administrator credentials to access the dashboard.</p>
           </div>
 
-          {!supabase && <div role="alert" className="mb-5 rounded-xl border border-red-400/20 bg-red-400/[0.08] p-3 text-xs leading-5 text-red-200">Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable sign-in.</div>}
+          {!supabase && <div role="status" className="mb-5 rounded-xl border border-white/10 bg-white/[0.04] p-3 text-xs leading-5 text-white/60">Sign-in is temporarily unavailable. Please try again later.</div>}
 
           <form onSubmit={submit} className="space-y-5">
             <label className="block">

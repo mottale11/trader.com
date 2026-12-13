@@ -11,7 +11,7 @@ import { ExecutionPanel } from "./components/trading/ExecutionPanel";
 import { MobileTradingView } from "./components/trading/MobileTradingView";
 import { LandingPage } from "./components/pages/LandingPage";
 import { TradersHubPage } from "./components/pages/TradersHubPage";
-import { PayHeroDepositPage } from "./components/pages/PayHeroDepositPage";
+import { MpesaDepositPage } from "./components/pages/MpesaDepositPage";
 import { AdminDepositsPage } from "./components/pages/AdminDepositsPage";
 import { AdminMarketControlsPage } from "./components/pages/AdminMarketControlsPage";
 import { HistoryPage } from "./components/pages/HistoryPage";
@@ -32,6 +32,7 @@ import { AdminDashboard } from "./components/pages/AdminDashboard";
 import { AdminWithdrawalsPage } from "./components/pages/AdminWithdrawalsPage";
 import { WithdrawPage } from "./components/pages/WithdrawPage";
 import { requireSupabase } from "./lib/supabase";
+import { reportClientError } from "./lib/backendApi";
 
 const AuthShell: React.FC = () => {
   const { isAuthenticated, authLoading } = useTrading();
@@ -115,7 +116,7 @@ const TerminalShell: React.FC = () => {
         )}
 
         {activePage === "hub" && <TradersHubPage />}
-        {activePage === "deposit" && <PayHeroDepositPage />}
+        {activePage === "deposit" && <MpesaDepositPage />}
         {activePage === "withdraw" && <WithdrawPage />}
         {activePage === "history" && <HistoryPage />}
         {activePage === "positions" && <PositionsPage />}
@@ -138,7 +139,7 @@ const TerminalShell: React.FC = () => {
           void logout().catch((error: unknown) => {
             pushToast({
               title: "Sign out failed",
-              description: error instanceof Error ? error.message : "The session could not be closed.",
+              description: reportClientError("Sign-out failed", error, "We could not sign you out. Please try again."),
               variant: "danger",
             });
           });

@@ -19,6 +19,7 @@ interface PayHeroDeposit {
   amount_kes: number;
   currency: "KES";
   phone_number: string;
+  payment_provider: string;
   provider_reference: string | null;
   provider_checkout_request_id: string | null;
   external_reference: string;
@@ -96,7 +97,7 @@ interface CallbackBody {
 }
 
 const DEPOSIT_COLUMNS =
-  "id,user_id,amount_kes,currency,phone_number,provider_reference,provider_checkout_request_id,external_reference,idempotency_key,mpesa_receipt_number,provider_status,internal_status,provider_fee_kes,provider_metadata,callback_received_at,verified_at,credited_at,failure_reason,status_poll_attempts,next_status_check_at,last_status_check_at,created_at,updated_at";
+  "id,user_id,amount_kes,currency,phone_number,payment_provider,provider_reference,provider_checkout_request_id,external_reference,idempotency_key,mpesa_receipt_number,provider_status,internal_status,provider_fee_kes,provider_metadata,callback_received_at,verified_at,credited_at,failure_reason,status_poll_attempts,next_status_check_at,last_status_check_at,created_at,updated_at";
 const FINAL_STATUSES: DepositStatus[] = ["COMPLETED", "FAILED", "CANCELLED", "EXPIRED"];
 const PAYHERO_API = "https://backend.payhero.co.ke";
 const router = Router();
@@ -404,7 +405,6 @@ function publicDeposit(deposit: PayHeroDeposit, includePhone = false) {
     callbackReceivedAt: deposit.callback_received_at,
     verifiedAt: deposit.verified_at,
     creditedAt: deposit.credited_at,
-    failureReason: deposit.failure_reason,
     attempts: deposit.status_poll_attempts,
     createdAt: deposit.created_at,
     updatedAt: deposit.updated_at,
@@ -678,32 +678,32 @@ function secretMatches(provided: string | undefined, expected: string | undefine
 router.get("/api/openapi.json", (_req, res) => {
   res.json({
     openapi: "3.0.3",
-    info: { title: "Traderprofx PayHero Deposits API", version: "1.0.0" },
+    info: { title: "Traderprofx M-Pesa Deposits API", version: "2.0.0" },
     servers: [{ url: "/" }],
     components: {
       securitySchemes: {
         bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
-        schedulerSecret: { type: "apiKey", in: "header", name: "x-reconciliation-secret" },
+        schedulerSecret: { type: "apiKey", in: "header", name: "x-payment-reconcile-secret" },
       },
     },
     paths: {
-      "/api/v1/deposits/config": {
+      "/api/payments/mpesa/config": {
         get: { summary: "Get deposit availability and KES limits", security: [{ bearerAuth: [] }], responses: { "200": { description: "Deposit configuration" } } },
       },
-      "/api/v1/deposits": {
+      "/api/payments/mpesa/deposits": {
         get: { summary: "List the authenticated user's deposits", security: [{ bearerAuth: [] }], responses: { "200": { description: "Paginated deposit history" } } },
       },
-      "/api/v1/deposits/payhero/stk-push": {
-        post: { summary: "Initiate an idempotent PayHero M-Pesa STK Push", security: [{ bearerAuth: [] }], responses: { "202": { description: "Pending provider confirmation" }, "400": { description: "Invalid request" } } },
+      "/api/payments/mpesa/stk-push": {
+        post: { summary: "Initiate an idempotent Safaricom Daraja STK Push", security: [{ bearerAuth: [] }], responses: { "202": { description: "Pending provider confirmation" }, "400": { description: "Invalid request" } } },
       },
-      "/api/v1/deposits/{depositId}": {
+      "/api/payments/mpesa/status/{depositId}": {
         get: { summary: "Get a deposit owned by the authenticated user", security: [{ bearerAuth: [] }], responses: { "200": { description: "Deposit status" }, "404": { description: "Not found" } } },
       },
-      "/api/v1/payments/payhero/callback": {
-        post: { summary: "Receive and independently verify a PayHero callback", responses: { "202": { description: "Callback accepted for verification" }, "400": { description: "Invalid payload" } } },
+      "/api/payments/mpesa/callback": {
+        post: { summary: "Receive a Safaricom STK callback and verify with STK Push Query", responses: { "200": { description: "Callback accepted for verification" } } },
       },
-      "/api/internal/payhero/reconcile": {
-        post: { summary: "Reconcile pending deposits from a hosted scheduler", security: [{ schedulerSecret: [] }], responses: { "200": { description: "Reconciliation results" } } },
+      "/api/payments/mpesa/reconcile": {
+        post: { summary: "Reconcile a bounded batch of Daraja deposits", security: [{ schedulerSecret: [] }], responses: { "200": { description: "Reconciliation results" } } },
       },
       "/api/v1/admin/deposits": {
         get: { summary: "Finance-admin deposit listing with filters", security: [{ bearerAuth: [] }], responses: { "200": { description: "Filtered deposit records" }, "403": { description: "Finance-admin role required" } } },
@@ -751,6 +751,7 @@ router.post(
       const { data, error } = await db
         .from("payhero_deposits")
         .select(DEPOSIT_COLUMNS)
+        .eq("payment_provider", "payhero")
         .eq("external_reference", externalReference)
         .maybeSingle();
       if (error) {
@@ -764,6 +765,7 @@ router.post(
       const { data, error } = await db
         .from("payhero_deposits")
         .select(DEPOSIT_COLUMNS)
+        .eq("payment_provider", "payhero")
         .eq("provider_checkout_request_id", checkoutRequestId)
         .maybeSingle();
       if (error) {
@@ -904,6 +906,7 @@ router.post(
     const { data, error } = await db
       .from("payhero_deposits")
       .select(DEPOSIT_COLUMNS)
+      .eq("payment_provider", "payhero")
       .in("internal_status", ["AWAITING_PAYMENT", "VERIFYING", "RECONCILIATION_REQUIRED"])
       .not("provider_reference", "is", null)
       .not("next_status_check_at", "is", null)
@@ -1000,170 +1003,9 @@ router.get(
   }),
 );
 
-router.post(
-  "/api/v1/deposits/payhero/stk-push",
-  asyncRoute(async (req, res) => {
-    const db = dbOrUnavailable(res);
-    if (!db) return;
-    const config = getPaymentConfig();
-    if (!config) {
-      safeError(res, 503, "M-Pesa deposits are not configured yet.");
-      return;
-    }
-    const amount = req.body?.amount;
-    const phoneNumber = normalizeKenyanPhone(req.body?.phoneNumber);
-    const idempotencyKey = req.header("idempotency-key") || "";
-    if (
-      !Number.isSafeInteger(amount) ||
-      amount < config.minimum ||
-      amount > config.maximum ||
-      !phoneNumber ||
-      !/^[A-Za-z0-9._:-]{8,100}$/.test(idempotencyKey)
-    ) {
-      safeError(
-        res,
-        400,
-        `Enter a valid Kenyan M-Pesa number and an amount between KES ${config.minimum} and KES ${config.maximum}.`,
-      );
-      return;
-    }
-
-    const { data: createdRows, error: createError } = await db.rpc("create_payhero_deposit", {
-      p_user_id: currentUser(req).id,
-      p_idempotency_key: idempotencyKey,
-      p_amount_kes: amount,
-      p_phone_number: phoneNumber,
-      p_max_user_requests: Number(process.env.PAYHERO_MAX_USER_REQUESTS) || 5,
-      p_max_phone_requests: Number(process.env.PAYHERO_MAX_PHONE_REQUESTS) || 3,
-      p_rate_window_seconds: Number(process.env.PAYHERO_RATE_WINDOW_SECONDS) || 900,
-    });
-    if (createError) {
-      if (createError.message.includes("RATE_LIMIT")) {
-        safeError(res, 429, "Too many STK requests. Wait before trying again.");
-      } else if (createError.message.includes("IDEMPOTENCY_KEY_REUSED")) {
-        safeError(res, 409, "This request key was already used for different deposit details.");
-      } else {
-        logDatabaseError("deposit creation", createError);
-        safeError(res, 503, "Deposit request could not be saved.");
-      }
-      return;
-    }
-
-    const created = Array.isArray(createdRows) ? createdRows[0] : createdRows;
-    const { data: depositData, error: depositError } = await db
-      .from("payhero_deposits")
-      .select(DEPOSIT_COLUMNS)
-      .eq("id", created.deposit_id)
-      .single();
-    if (depositError || !depositData) {
-      logDatabaseError("created deposit lookup", depositError || {});
-      safeError(res, 503, "Deposit request could not be loaded.");
-      return;
-    }
-    const deposit = depositData as PayHeroDeposit;
-    if (!created.is_new) {
-      res.status(202).json({
-        deposit: publicDeposit(deposit),
-        message:
-          "This request was already received. Do not submit another STK request; check its current status.",
-      });
-      return;
-    }
-
-    try {
-      const user = currentUser(req);
-      const rawCustomerName =
-        typeof user.user_metadata?.full_name === "string" && user.user_metadata.full_name.trim()
-          ? user.user_metadata.full_name.trim().slice(0, 80)
-          : user.email?.split("@")[0]?.slice(0, 80);
-      const stkPayload: Record<string, unknown> = {
-        amount,
-        phone_number: toPayHeroLocalPhone(phoneNumber),
-        channel_id: config.channelId,
-        provider: "m-pesa",
-        external_reference: deposit.external_reference,
-      };
-      if (rawCustomerName) stkPayload.customer_name = rawCustomerName;
-      if (config.callbackUrl) stkPayload.callback_url = config.callbackUrl;
-
-      const result = await payHeroRequest("/api/v2/payments", "POST", stkPayload);
-      const data = result.data;
-      const stkStatus = typeof data?.status === "string" ? data.status.toUpperCase() : "";
-      const stkReference = nonEmptyString(data?.reference);
-      const stkCheckoutId = nonEmptyString(data?.CheckoutRequestID ?? data?.checkout_request_id);
-
-      if (
-        result.ok &&
-        data?.success === true &&
-        stkStatus === "QUEUED" &&
-        stkReference
-      ) {
-        await updateDeposit(db, deposit.id, {
-          provider_reference: stkReference,
-          provider_checkout_request_id: stkCheckoutId,
-          provider_status: "QUEUED",
-          internal_status: "AWAITING_PAYMENT",
-          provider_metadata: providerMetadata(data),
-          next_status_check_at: new Date(
-            Date.now() + getPollingConfig().intervalSeconds * 1000,
-          ).toISOString(),
-        });
-        const { data: refreshed } = await db
-          .from("payhero_deposits")
-          .select(DEPOSIT_COLUMNS)
-          .eq("id", deposit.id)
-          .single();
-        res.status(202).json({
-          deposit: publicDeposit((refreshed || deposit) as PayHeroDeposit),
-          message: "STK request queued. Check your phone and enter your M-Pesa PIN. This is not a payment confirmation.",
-        });
-        return;
-      }
-
-      const definitiveRejection =
-        result.httpStatus >= 400 && result.httpStatus < 500 && result.httpStatus !== 429;
-      const providerErrorText =
-        nonEmptyString(data?.error_message) ?? nonEmptyString(data?.message);
-      const rejectionReason = definitiveRejection
-        ? providerErrorText || "PayHero rejected the STK request. Check the phone number and try again later."
-        : "PayHero response was inconclusive. Do not retry until this request is reconciled.";
-      console.error(
-        "[payhero] STK Push rejected",
-        JSON.stringify({
-          httpStatus: result.httpStatus,
-          success: data?.success,
-          status: stkStatus || null,
-          message: providerErrorText || null,
-        }),
-      );
-      await updateDeposit(db, deposit.id, {
-        provider_status: definitiveRejection ? "FAILED" : "UNKNOWN",
-        internal_status: definitiveRejection ? "FAILED" : "RECONCILIATION_REQUIRED",
-        provider_metadata: providerMetadata(data),
-        failure_reason: rejectionReason,
-      });
-      res.status(definitiveRejection ? 400 : 202).json({
-        deposit: {
-          ...publicDeposit(deposit),
-          status: definitiveRejection ? "FAILED" : "RECONCILIATION_REQUIRED",
-        },
-        error: definitiveRejection
-          ? rejectionReason
-          : "The request outcome is uncertain. Do not submit another payment; contact support for reconciliation.",
-      });
-    } catch {
-      await updateDeposit(db, deposit.id, {
-        provider_status: "UNKNOWN",
-        internal_status: "RECONCILIATION_REQUIRED",
-        failure_reason: "The STK request outcome is uncertain. It was not retried.",
-      });
-      res.status(202).json({
-        deposit: { ...publicDeposit(deposit), status: "RECONCILIATION_REQUIRED" },
-        error: "The request outcome is uncertain. Do not submit another payment; contact support for reconciliation.",
-      });
-    }
-  }),
-);
+router.post("/api/v1/deposits/payhero/stk-push", (_req, res) => {
+  safeError(res, 410, "PayHero deposits are closed. Use the Safaricom Daraja M-Pesa deposit flow.");
+});
 
 router.get(
   "/api/v1/deposits/:depositId",
@@ -1310,6 +1152,10 @@ router.post(
       return;
     }
     const deposit = data as PayHeroDeposit;
+    if (deposit.payment_provider !== "payhero") {
+      safeError(res, 409, "Use Daraja reconciliation for this deposit.");
+      return;
+    }
     if (FINAL_STATUSES.includes(deposit.internal_status)) {
       res.json({ deposit: publicDeposit(deposit), message: "This deposit is already in a final state." });
       return;
@@ -1349,54 +1195,5 @@ router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) =
   );
   if (!res.headersSent) safeError(res, 500, "Deposit request could not be completed.");
 });
-
-export function startPayHeroReconciler(): () => void {
-  const missingAdmin = getMissingAdminVars();
-  const missingPayHero = getMissingPayHeroVars();
-  if (missingAdmin.length > 0) {
-    console.warn(`[payhero] Disabled: missing Supabase admin env vars: ${missingAdmin.join(", ")}`);
-  }
-  if (missingPayHero.length > 0) {
-    console.warn(`[payhero] STK push disabled: missing PayHero env vars: ${missingPayHero.join(", ")}`);
-  }
-
-  if (process.env.PAYHERO_ENABLE_LOCAL_RECONCILER === "false") {
-    return () => {};
-  }
-  const { intervalSeconds } = getPollingConfig();
-  let running = false;
-  const timer = setInterval(() => {
-    if (running || !getPaymentConfig()) return;
-    const db = getAdminClient();
-    if (!db) return;
-    running = true;
-    void (async () => {
-      try {
-        const { data, error } = await db
-          .from("payhero_deposits")
-          .select(DEPOSIT_COLUMNS)
-          .in("internal_status", ["AWAITING_PAYMENT", "VERIFYING"])
-          .not("provider_reference", "is", null)
-          .not("next_status_check_at", "is", null)
-          .lte("next_status_check_at", new Date().toISOString())
-          .order("next_status_check_at", { ascending: true })
-          .limit(20);
-        if (error || !data) return;
-        for (const row of data as PayHeroDeposit[]) {
-          await reconcileDepositOnce(db, row);
-        }
-      } catch (err) {
-        console.error(
-          "[payhero] background reconciler failed",
-          err instanceof Error ? err.message : "unknown_error",
-        );
-      } finally {
-        running = false;
-      }
-    })();
-  }, intervalSeconds * 1000);
-  timer.unref();
-  return () => clearInterval(timer);
-}
 
 export const payHeroRouter = router;

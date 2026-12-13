@@ -81,6 +81,7 @@ export interface Position {
   entryPrice: string;
   entryDigit: number;
   entryTime: number;
+  expiresAt?: number;
   ticksDuration: number;
   ticksRemaining: number;
   exitPrice?: string;

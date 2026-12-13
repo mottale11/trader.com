@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { ArrowRight, Check, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck, User } from "lucide-react";
 import { TraderprofxLogo } from "../ui/TraderprofxLogo";
 import { requireSupabase, supabase } from "../../lib/supabase";
+import { reportClientError } from "../../lib/backendApi";
 
 type AuthMode = "login" | "signup";
 
@@ -84,7 +85,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onSuccess, onModeChang
         onSuccess();
       }
     } catch (authError) {
-      setError(authError instanceof Error ? authError.message : "Authentication failed.");
+      setError(reportClientError(isSignup ? "Sign-up failed" : "Sign-in failed", authError));
     } finally {
       setLoading(false);
     }
@@ -106,7 +107,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onSuccess, onModeChang
       if (resetError) throw resetError;
       setNotice("If the account exists, a password reset link will be sent to its email address.");
     } catch (resetError) {
-      setError(resetError instanceof Error ? resetError.message : "Could not request a password reset.");
+      setError(reportClientError("Password reset request failed", resetError));
     } finally {
       setLoading(false);
     }
@@ -145,7 +146,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onSuccess, onModeChang
           <form onSubmit={submit} noValidate className="space-y-4">
             {!admin && !supabase && (
               <div role="alert" className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-3 text-[12px] text-[var(--danger)]">
-                Supabase is not configured. Add the project URL and publishable key to the ignored environment file before enabling sign-in.
+                Sign-in is temporarily unavailable. Please try again later.
               </div>
             )}
             {isSignup && (
@@ -322,7 +323,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onSuccess, onModeChang
                   "Profile and preferences synced to your account",
                   "Private account data protected by row-level security",
                   "Live market data and server-settled trades",
-                  "M-Pesa deposits through PayHero STK Push",
+                  "M-Pesa deposits through Safaricom Daraja STK Push",
                   "Manual M-Pesa withdrawals reviewed by an admin",
                 ].map((benefit) => (
                   <li key={benefit} className="flex items-center gap-3 text-[13px] font-semibold text-[var(--text-primary)]">

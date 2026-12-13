@@ -12,7 +12,9 @@ import { useTrading } from "../../context/TradingContext";
 export const TradersHubPage: React.FC = () => {
   const {
     realBalance,
-    orderEntryEnabled,
+    demoBalance,
+    resetDemoBalance,
+    setAccountType,
     setActivePage,
     setMobileTab,
     setPlatformMode,
@@ -37,7 +39,7 @@ export const TradersHubPage: React.FC = () => {
               Trader's Hub
             </h1>
             <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
-              Fund your USD trading wallet via M-Pesa (PayHero) and trade live Deriv synthetic indices settled server-side.
+              Trade using live Deriv market data from either your funded real wallet or the separate demo wallet.
             </p>
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
@@ -53,7 +55,29 @@ export const TradersHubPage: React.FC = () => {
         </div>
 
         {/* Account Wallets Grid */}
-        <div className="grid grid-cols-1 gap-4">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="p-5 rounded-xl bg-[var(--bg-card)] border border-[var(--gold-border)]">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-lg bg-[var(--gold-tint)] text-[var(--gold-primary)] font-bold text-xs flex items-center justify-center border border-[var(--gold-border)]">D</span>
+                <div>
+                  <div className="text-[14px] font-semibold text-[var(--text-primary)]">Demo Trial Wallet</div>
+                  <div className="text-[12px] text-[var(--text-muted)]">Practice funds · settled from Deriv history</div>
+                </div>
+              </div>
+              <span className="px-3 py-1 rounded-lg text-[12px] font-semibold border border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success)]">Demo only</span>
+            </div>
+            <div className="mt-4 font-mono-num text-[26px] font-bold text-[var(--text-primary)]">
+              ${demoBalance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              <span className="text-[13px] font-medium text-[var(--text-muted)] ml-1.5">USD</span>
+            </div>
+            <div className="mt-4 flex items-center gap-2.5">
+              <button type="button" onClick={() => { setAccountType("demo"); launchPlatform(); }} className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 rounded-lg bg-[var(--gold-primary)] hover:bg-[var(--gold-hover)] text-[#111318] text-[13px] font-semibold">
+                <Activity className="w-4 h-4" /><span>Practice trade</span>
+              </button>
+              <button type="button" onClick={resetDemoBalance} className="flex-1 h-9 rounded-lg border border-[var(--border-main)] bg-[var(--bg-elevated)] text-[13px] font-medium text-[var(--text-primary)]">Reset trial funds</button>
+            </div>
+          </div>
           {/* Real Account Card */}
           <div className="p-5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
             <div className="flex items-center justify-between">
@@ -66,18 +90,16 @@ export const TradersHubPage: React.FC = () => {
                     Real USD Wallet
                   </div>
                   <div className="text-[12px] text-[var(--text-muted)]">
-                    {orderEntryEnabled ? "Server-authoritative settlement active" : "Waiting for settlement worker"}
+                    Place server-settled trades using your real USD balance
                   </div>
                 </div>
               </div>
               <span
                 className={`px-3 py-1 rounded-lg text-[12px] font-semibold border ${
-                  orderEntryEnabled
-                    ? "border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success)]"
-                    : "border-[var(--border-main)] text-[var(--text-muted)]"
+                  "border-[var(--border-main)] text-[var(--text-muted)]"
                 }`}
               >
-                {orderEntryEnabled ? "Trading live" : "Paused"}
+                Real wallet
               </span>
             </div>
 
@@ -89,6 +111,14 @@ export const TradersHubPage: React.FC = () => {
             </div>
 
             <div className="mt-4 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => { setAccountType("real"); launchPlatform(); }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 rounded-lg bg-[var(--success)] text-[#111318] text-[13px] font-semibold"
+              >
+                <Activity className="w-4 h-4" />
+                <span>Trade real balance</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setActivePage("deposit")}

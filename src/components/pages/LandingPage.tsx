@@ -147,7 +147,7 @@ export const LandingPage: React.FC = () => {
                   <span aria-hidden="true">·</span>
                   <span>Zero deposit fees</span>
                   <span aria-hidden="true">·</span>
-                  <span>Instant settlement</span>
+                  <span>Demo settlement from verified Deriv ticks</span>
                 </div>
               </div>
 

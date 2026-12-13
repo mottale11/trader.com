@@ -1,11 +1,12 @@
 import type { NextFunction, Request, Response } from "express";
 import { Router } from "express";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
 import {
-  getLatestMarketTick,
-  getRedisHealth,
-  publishControlUpdate,
-} from "./redisClient";
+  DerivHistoryError,
+  getDerivExpiryTick,
+  getFreshDerivEntryTick,
+} from "./derivHistoricalTicks";
 
 interface AuthenticatedRequest extends Request {
   authUser?: User;
@@ -83,9 +84,10 @@ function asFiniteNumber(value: unknown) {
 }
 
 function errorStatus(message: string) {
-  if (message.includes("ORDER_ENTRY_DISABLED") || message.includes("SETTLEMENT_WORKER_UNAVAILABLE")) {
+  if (message.includes("ORDER_ENTRY_DISABLED") || message.includes("SETTLEMENT_PROCESSOR_UNAVAILABLE")) {
     return 503;
   }
+  if (message.includes("REAL_MONEY_TRADING_DISABLED")) return 403;
   if (message.includes("INSUFFICIENT_BALANCE") || message.includes("_LIMIT_REACHED")) return 409;
   if (message.includes("STALE_MARKET_QUOTE") || message.includes("MARKET_UNAVAILABLE")) return 409;
   if (message.includes("TRADING_ACCOUNT_NOT_FOUND")) return 409;
@@ -105,8 +107,8 @@ function errorMessageForUser(rawMessage: string): string {
   if (rawMessage.includes("ORDER_ENTRY_DISABLED")) {
     return "Order entry is currently paused by an administrator.";
   }
-  if (rawMessage.includes("SETTLEMENT_WORKER_UNAVAILABLE")) {
-    return "The server-side settlement worker is not ready yet. Try again shortly.";
+  if (rawMessage.includes("SETTLEMENT_PROCESSOR_UNAVAILABLE")) {
+    return "Settlement is not ready yet. Try again shortly.";
   }
   if (rawMessage.includes("STALE_MARKET_QUOTE")) {
     return "Live market quote is temporarily stale. Waiting for the next Deriv tick.";
@@ -116,6 +118,12 @@ function errorMessageForUser(rawMessage: string): string {
   }
   if (rawMessage.includes("INSUFFICIENT_BALANCE")) {
     return "Insufficient USD trading balance. Fund your account via M-Pesa deposit first.";
+  }
+  if (rawMessage.includes("TRADING_ACCOUNT_NOT_FOUND")) {
+    return "Your USD trading account is not initialized yet. Refresh or contact support.";
+  }
+  if (rawMessage.includes("REAL_MONEY_TRADING_DISABLED")) {
+    return "Real-money trading is not enabled for that trade.";
   }
   if (rawMessage.includes("DAILY_STAKE_LIMIT_REACHED")) {
     return "Your responsible trading daily stake limit has been reached.";
@@ -138,6 +146,128 @@ function errorMessageForUser(rawMessage: string): string {
   return "Trade request could not be accepted.";
 }
 
+const MAX_SETTLEMENT_BATCH = 2;
+
+function isSettlementSecretValid(received: string, expected: string) {
+  const receivedBytes = Buffer.from(received);
+  const expectedBytes = Buffer.from(expected);
+  return receivedBytes.length === expectedBytes.length && timingSafeEqual(receivedBytes, expectedBytes);
+}
+
+async function runTradeSettlementBatch(
+  db: SupabaseClient,
+  source: "user" | "cron",
+  options: { positionId?: string; userId?: string; batchSize?: number } = {},
+  accountType: "demo" | "real" = "demo",
+) {
+  const startedAt = Date.now();
+  const runId = randomUUID();
+  const { error: runError } = await db.from("demo_settlement_processor_runs").insert({
+    id: runId,
+    source,
+    status: "running",
+  });
+  if (runError) throw new Error("Could not record settlement processor run.");
+
+  const stats = { claimed: 0, settled: 0, retried: 0, failed: 0, derivErrors: 0 };
+  let fatalErrorCode: string | null = null;
+  try {
+    const { data: claimedRows, error: claimError } = await db.rpc(
+      accountType === "real" ? "claim_due_real_settlements" : "claim_due_demo_settlements", {
+      p_position_id: options.positionId ?? null,
+      p_user_id: options.userId ?? null,
+      p_batch_size: Math.min(Math.max(options.batchSize ?? MAX_SETTLEMENT_BATCH, 1), MAX_SETTLEMENT_BATCH),
+      p_source: source,
+    });
+    if (claimError) throw new Error(`CLAIM_FAILED:${claimError.code ?? "database_error"}`);
+    const claimed = Array.isArray(claimedRows) ? claimedRows : [];
+    stats.claimed = claimed.length;
+
+    for (const trade of claimed) {
+      const claimToken = typeof trade.settlement_claim_token === "string"
+        ? trade.settlement_claim_token
+        : "";
+      const expiryEpoch = Math.floor(Date.parse(String(trade.expires_at)) / 1000);
+      const entryEpoch = Math.floor(Date.parse(String(trade.entry_at)) / 1000);
+      let errorCode = "SETTLEMENT_PROCESSING_ERROR";
+      try {
+        if (!claimToken || !Number.isSafeInteger(expiryEpoch) || !Number.isSafeInteger(entryEpoch)) {
+          throw new DerivHistoryError("TRADE_TIME_INVALID", "Trade expiry metadata is invalid.");
+        }
+        const tick = await getDerivExpiryTick(String(trade.instrument_symbol), entryEpoch, expiryEpoch);
+        const { data: settled, error: settleError } = await db.rpc(
+          accountType === "real" ? "settle_real_trade_from_deriv_history" : "settle_demo_trade_from_deriv_history", {
+          p_position_id: trade.id,
+          p_claim_token: claimToken,
+          p_exit_price: tick.price,
+          p_exit_epoch: tick.epoch,
+        });
+        if (settleError) throw new Error(`SETTLEMENT_DATABASE_ERROR:${settleError.code ?? "database_error"}`);
+        if (!settled) throw new Error("SETTLEMENT_DATABASE_ERROR:empty_result");
+        stats.settled += 1;
+      } catch (error) {
+        errorCode = error instanceof DerivHistoryError
+          ? error.code
+          : error instanceof Error
+            ? error.message.split(":", 1)[0].slice(0, 80)
+            : "SETTLEMENT_PROCESSING_ERROR";
+        if (error instanceof DerivHistoryError) stats.derivErrors += 1;
+        const { data: nextState, error: retryError } = await db.rpc(
+          accountType === "real" ? "finish_real_settlement_retry" : "finish_demo_settlement_retry", {
+          p_position_id: trade.id,
+          p_claim_token: claimToken,
+          p_error_code: errorCode,
+          p_retryable: true,
+        });
+        if (retryError) {
+          console.error("Could not record trade settlement retry", retryError.code ?? "database_error");
+          fatalErrorCode = "RETRY_RECORD_FAILED";
+          continue;
+        }
+        if (nextState === "retry" || nextState === "manual_review") stats.retried += 1;
+        else if (nextState === "failed") stats.failed += 1;
+      }
+    }
+  } catch (error) {
+    fatalErrorCode = error instanceof Error ? error.message.split(":", 1)[0].slice(0, 80) : "PROCESSOR_ERROR";
+  }
+
+  const durationMs = Math.max(0, Date.now() - startedAt);
+  const runStatus = fatalErrorCode
+    ? "failed"
+    : stats.retried > 0 || stats.failed > 0
+      ? "partial"
+      : "completed";
+  const { error: updateError } = await db.from("demo_settlement_processor_runs").update({
+    status: runStatus,
+    completed_at: new Date().toISOString(),
+    duration_ms: durationMs,
+    claimed_count: stats.claimed,
+    settled_count: stats.settled,
+    retry_count: stats.retried,
+    failed_count: stats.failed,
+    deriv_error_count: stats.derivErrors,
+    error_code: fatalErrorCode,
+  }).eq("id", runId);
+  if (updateError) console.error("Could not finalize demo settlement processor run", updateError.code ?? "database_error");
+  return { runId, status: runStatus, ...stats, durationMs, errorCode: fatalErrorCode };
+}
+
+let sweepInFlight = false;
+
+export async function runDueTradeSettlementSweep() {
+  if (sweepInFlight) return;
+  const db = getAdminClient();
+  if (!db) return;
+  sweepInFlight = true;
+  try {
+    await runTradeSettlementBatch(db, "cron", { batchSize: MAX_SETTLEMENT_BATCH }, "real").catch(() => null);
+    await runTradeSettlementBatch(db, "cron", { batchSize: MAX_SETTLEMENT_BATCH }, "demo").catch(() => null);
+  } finally {
+    sweepInFlight = false;
+  }
+}
+
 router.use("/api/v1/trading", requireAuth);
 router.use("/api/v1/trades", requireAuth);
 router.use("/api/v1/withdrawals", requireAuth);
@@ -149,7 +279,7 @@ router.get("/api/v1/trading/status", async (_req, res) => {
     sendError(res, 503, "Trading services are not configured.");
     return;
   }
-  const [settingsResult, workerResult] = await Promise.all([
+  const [settingsResult, controlsResult] = await Promise.all([
     db
       .from("market_runtime_settings")
       .select(
@@ -157,67 +287,28 @@ router.get("/api/v1/trading/status", async (_req, res) => {
       )
       .eq("singleton", true)
       .maybeSingle(),
-    db
-      .from("market_worker_lease")
-      .select("owner_id,expires_at,heartbeat_at")
-      .eq("singleton", true)
-      .maybeSingle(),
+    db.from("market_instrument_controls").select("symbol").eq("enabled", true),
   ]);
-  if (settingsResult.error || workerResult.error) {
-    console.error("Trading readiness lookup failed", settingsResult.error ?? workerResult.error);
-    sendError(res, 503, "Trading controls could not be read. Verify the trading migrations and server Supabase credentials.");
+  if (settingsResult.error || controlsResult.error) {
+    console.error("Trading readiness lookup failed", settingsResult.error ?? controlsResult.error);
+    sendError(res, 503, "Trading readiness could not be read.");
     return;
   }
   if (!settingsResult.data) {
     sendError(res, 503, "Trading controls are missing. Apply the Supabase schema and trading migrations.");
     return;
   }
-  const { data: freshTicks, error: tickError } = await db
-    .from("market_latest_ticks")
-    .select("symbol,worker_id,received_at")
-    .gte(
-      "received_at",
-      new Date(Date.now() - settingsResult.data.tick_stale_threshold_ms).toISOString(),
-    )
-    .limit(5);
-  if (tickError) {
-    console.error("Trading feed readiness lookup failed", tickError.message);
-    sendError(res, 503, "Live market feed status could not be read. Verify the trading migrations and server Supabase credentials.");
-    return;
-  }
-  const workerReady = Boolean(
-    workerResult.data?.expires_at &&
-      Date.parse(workerResult.data.expires_at) > Date.now(),
-  );
-  const feedFresh = Boolean(
-    workerResult.data?.owner_id &&
-      (freshTicks ?? []).some((tick) => tick.worker_id === workerResult.data?.owner_id),
-  );
+  const marketAvailable = (controlsResult.data ?? []).length > 0;
   const orderEntryEnabled =
     settingsResult.data.market_data_enabled &&
     settingsResult.data.orders_enabled &&
-    workerReady &&
-    feedFresh;
-  const disabledReason = !settingsResult.data.market_data_enabled
-    ? "Market data has been disabled."
-    : !settingsResult.data.orders_enabled
-      ? "Order entry is paused by an administrator."
-      : !workerReady
-        ? "The persistent settlement worker is not running."
-        : !feedFresh
-          ? "The settlement feed has no fresh ticks."
-          : null;
+    marketAvailable;
   res.json({
     marketDataEnabled: settingsResult.data.market_data_enabled,
     ordersConfigured: settingsResult.data.orders_enabled,
-    workerReady,
-    feedFresh,
     orderEntryEnabled,
-    disabledReason,
     minimumStake: Number(settingsResult.data.minimum_stake),
     maximumStake: Number(settingsResult.data.maximum_stake),
-    tickStaleThresholdMs: Number(settingsResult.data.tick_stale_threshold_ms),
-    redis: getRedisHealth(),
   });
 });
 
@@ -229,7 +320,7 @@ router.get("/api/v1/trading/markets", async (_req, res) => {
   }
   const { data: controls, error: controlsError } = await db
     .from("market_instrument_controls")
-    .select("symbol,enabled,available")
+    .select("symbol,enabled")
     .eq("enabled", true)
     .order("symbol");
   if (controlsError) {
@@ -238,58 +329,31 @@ router.get("/api/v1/trading/markets", async (_req, res) => {
     return;
   }
   const symbols = (controls ?? []).map((control) => control.symbol);
-  const [instrumentsResult, ticksResult] = await Promise.all([
-    symbols.length
-      ? db
-          .from("instruments")
-          .select("symbol,name,short_name,category,decimals")
-          .in("symbol", symbols)
-      : Promise.resolve({ data: [], error: null }),
-    symbols.length
-      ? db
-          .from("market_latest_ticks")
-          .select("symbol,price,digit,epoch_at,received_at")
-          .in("symbol", symbols)
-      : Promise.resolve({ data: [], error: null }),
-  ]);
+  const instrumentsResult = symbols.length
+    ? await db
+        .from("instruments")
+        .select("symbol,name,short_name,category,decimals,interval_ms")
+        .in("symbol", symbols)
+    : { data: [], error: null };
   if (instrumentsResult.error) {
     console.error("Market instrument lookup failed", instrumentsResult.error.message);
     sendError(res, 503, "Market catalog could not be loaded.");
     return;
   }
   const controlsBySymbol = new Map((controls ?? []).map((control) => [control.symbol, control]));
-  const ticksBySymbol = new Map((ticksResult.data ?? []).map((tick) => [tick.symbol, tick]));
-
-  const enriched = await Promise.all(
-    (instrumentsResult.data ?? []).map(async (instrument) => {
-      const redisTick = await getLatestMarketTick(instrument.symbol);
-      const dbTick = ticksBySymbol.get(instrument.symbol);
+  const enriched = (instrumentsResult.data ?? []).map((instrument) => {
       return {
         symbol: instrument.symbol,
         name: instrument.name,
         shortName: instrument.short_name,
         category: instrument.category,
         decimals: instrument.decimals,
+        intervalMs: instrument.interval_ms,
         enabled: controlsBySymbol.get(instrument.symbol)?.enabled ?? false,
-        available: controlsBySymbol.get(instrument.symbol)?.available ?? false,
-        latestTick: redisTick
-          ? {
-              price: redisTick.quote,
-              formatted: redisTick.price,
-              digit: redisTick.digit,
-              receivedAt: redisTick.receivedAt,
-            }
-          : dbTick
-            ? {
-                price: Number(dbTick.price),
-                formatted: Number(dbTick.price).toFixed(instrument.decimals),
-                digit: dbTick.digit,
-                receivedAt: dbTick.received_at,
-              }
-            : null,
+        available: true,
+        latestTick: null,
       };
-    }),
-  );
+    });
 
   res.json({ instruments: enriched });
 });
@@ -301,10 +365,26 @@ router.get("/api/v1/trades", async (req, res) => {
     return;
   }
   const userId = currentUser(req).id;
-  await db.from("trading_accounts").upsert(
-    { user_id: userId, account_type: "real", currency: "USD", balance: 0, initial_balance: 0 },
-    { onConflict: "user_id,account_type", ignoreDuplicates: true },
-  );
+  const { error: ensureDemoError } = await db.rpc("ensure_demo_trading_account", { p_user_id: userId });
+  if (ensureDemoError) {
+    console.error("Demo account provisioning failed", ensureDemoError.code ?? "database_error");
+    sendError(res, 503, "Demo account could not be initialized.");
+    return;
+  }
+  const { data: dueTrades } = await db
+    .from("trade_positions")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("status", "open")
+    .in("settlement_state", ["pending", "retry"])
+    .lte("expires_at", new Date().toISOString())
+    .limit(1);
+  if (dueTrades && dueTrades.length > 0) {
+    await Promise.allSettled([
+      runTradeSettlementBatch(db, "user", { userId, batchSize: MAX_SETTLEMENT_BATCH }, "real"),
+      runTradeSettlementBatch(db, "user", { userId, batchSize: MAX_SETTLEMENT_BATCH }, "demo"),
+    ]);
+  }
   const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 200);
 
   const [accountsResult, positionsResult, transactionsResult] = await Promise.all([
@@ -329,11 +409,246 @@ router.get("/api/v1/trades", async (req, res) => {
     return;
   }
   const realAccount = (accountsResult.data ?? []).find((a) => a.account_type === "real");
+  const demoAccount = (accountsResult.data ?? []).find((a) => a.account_type === "demo");
   res.json({
-    balance: Number(realAccount?.balance ?? 0),
+    balance: Number(demoAccount?.balance ?? 0),
+    demoBalance: Number(demoAccount?.balance ?? 0),
+    realBalance: Number(realAccount?.balance ?? 0),
+    accounts: accountsResult.data ?? [],
     positions: positionsResult.data ?? [],
     transactions: transactionsResult.data ?? [],
   });
+});
+
+router.post("/api/v1/trades/:positionId/settle", async (req, res) => {
+  const db = getAdminClient();
+  if (!db) {
+    sendError(res, 503, "Trade settlement is not configured.");
+    return;
+  }
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.positionId)) {
+    sendError(res, 400, "A valid trade ID is required.");
+    return;
+  }
+  const userId = currentUser(req).id;
+  const { data: trade, error: tradeError } = await db
+    .from("trade_positions")
+    .select("id,expires_at,settlement_state,status,account_id")
+    .eq("id", req.params.positionId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (tradeError) {
+    console.error("Trade settlement lookup failed", tradeError.code ?? "database_error");
+    sendError(res, 503, "Trade settlement status could not be loaded.");
+    return;
+  }
+  if (!trade) {
+    sendError(res, 404, "Trade position was not found.");
+    return;
+  }
+  const { data: account, error: accountError } = await db.from("trading_accounts")
+    .select("account_type").eq("id", trade.account_id).eq("user_id", userId).maybeSingle();
+  if (accountError) {
+    sendError(res, 503, "Account settlement eligibility could not be verified.");
+    return;
+  }
+  if (account?.account_type !== "demo" && account?.account_type !== "real") {
+    sendError(res, 404, "Trade position was not found.");
+    return;
+  }
+  if (trade.status !== "open" || trade.settlement_state === "settled") {
+    res.json({ status: trade.settlement_state, settled: true });
+    return;
+  }
+  if (!trade.expires_at || Date.parse(trade.expires_at) > Date.now()) {
+    res.status(202).json({ status: "pending", expiresAt: trade.expires_at, settled: false });
+    return;
+  }
+  try {
+    const result = await runTradeSettlementBatch(db, "user", {
+      positionId: trade.id,
+      userId,
+      batchSize: 1,
+    }, account.account_type);
+    res.status(result.settled > 0 ? 200 : 202).json({ ...result, settled: result.settled > 0 });
+  } catch (error) {
+    console.error("Immediate settlement failed", error instanceof Error ? error.message : "unknown_error");
+    sendError(res, 503, "Settlement could not be processed. The scheduled processor will retry it.");
+  }
+});
+
+router.post("/api/v1/internal/settlements/process", async (req, res) => {
+  const expectedSecret = process.env.SETTLEMENT_PROCESSOR_SECRET?.trim() ?? "";
+  const receivedSecret = req.header("x-settlement-secret") ?? "";
+  if (expectedSecret.length < 32 || !isSettlementSecretValid(receivedSecret, expectedSecret)) {
+    sendError(res, 401, "Settlement processor authentication failed.");
+    return;
+  }
+  const db = getAdminClient();
+  if (!db) {
+    sendError(res, 503, "Settlement processor is not configured.");
+    return;
+  }
+  try {
+    const demo = await runTradeSettlementBatch(db, "cron", { batchSize: MAX_SETTLEMENT_BATCH }, "demo");
+    const real = await runTradeSettlementBatch(db, "cron", { batchSize: MAX_SETTLEMENT_BATCH }, "real");
+    const status = demo.status === "failed" || real.status === "failed" ? "failed"
+      : demo.status === "partial" || real.status === "partial" ? "partial" : "completed";
+    res.status(status === "failed" ? 503 : 200).json({
+      status, accounts: { demo, real },
+      claimed: demo.claimed + real.claimed,
+      settled: demo.settled + real.settled,
+      retried: demo.retried + real.retried,
+      failed: demo.failed + real.failed,
+    });
+  } catch (error) {
+    console.error("Scheduled settlement failed", error instanceof Error ? error.message : "unknown_error");
+    sendError(res, 503, "Scheduled settlement could not be completed.");
+  }
+});
+
+router.post("/api/v1/trading/demo/reset", async (req, res) => {
+  const db = getAdminClient();
+  if (!db) {
+    sendError(res, 503, "Demo account is not configured.");
+    return;
+  }
+  const { data, error } = await db.rpc("reset_demo_trading_account", { p_user_id: currentUser(req).id });
+  if (error) {
+    sendError(res, error.message.includes("DEMO_TRADES_OPEN") ? 409 : 503,
+      error.message.includes("DEMO_TRADES_OPEN")
+        ? "Wait for open demo trades to settle before resetting the trial balance."
+        : "Demo trial balance could not be reset.");
+    return;
+  }
+  res.json({ demoBalance: Number(data ?? 0) });
+});
+
+router.get("/api/v1/admin/settlements", async (req, res) => {
+  if (!requireFinanceAdmin(req, res)) return;
+  const db = getAdminClient();
+  if (!db) {
+    sendError(res, 503, "Settlement monitoring is not configured.");
+    return;
+  }
+  const [demoAccounts, realAccounts, runs, attempts, realAttempts] = await Promise.all([
+    db.from("trading_accounts").select("id").eq("account_type", "demo"),
+    db.from("trading_accounts").select("id").eq("account_type", "real"),
+    db.from("demo_settlement_processor_runs")
+      .select("id,source,status,started_at,completed_at,duration_ms,claimed_count,settled_count,retry_count,failed_count,deriv_error_count,error_code")
+      .order("started_at", { ascending: false }).limit(100),
+    db.from("demo_settlement_attempts")
+      .select("id,position_id,attempt_number,status,started_at,completed_at,duration_ms,provider_tick_at,provider_symbol,error_code")
+      .order("started_at", { ascending: false }).limit(100),
+    db.from("real_settlement_attempts")
+      .select("id,position_id,attempt_number,status,started_at,completed_at,duration_ms,provider_tick_at,provider_symbol,error_code")
+      .order("started_at", { ascending: false }).limit(100),
+  ]);
+  const accountError = demoAccounts.error;
+  if (accountError || realAccounts.error || runs.error || attempts.error || realAttempts.error) {
+    console.error("Settlement monitoring lookup failed", accountError?.code ?? realAccounts.error?.code ?? runs.error?.code ?? attempts.error?.code ?? realAttempts.error?.code ?? "database_error");
+    sendError(res, 503, "Settlement monitoring data could not be loaded.");
+    return;
+  }
+  const demoIds = (demoAccounts.data ?? []).map((account) => account.id);
+  const realIds = (realAccounts.data ?? []).map((account) => account.id);
+  const [demoOpenResult, realOpenResult] = await Promise.all([
+    demoIds.length
+    ? await db.from("trade_positions")
+        .select("id,expires_at,settlement_state,settlement_attempt_count,settlement_last_error")
+        .in("account_id", demoIds).eq("status", "open")
+        .order("expires_at", { ascending: true }).limit(500)
+    : Promise.resolve({ data: [], error: null }),
+    realIds.length
+      ? await db.from("trade_positions")
+          .select("id,expires_at,settlement_state,settlement_attempt_count,settlement_last_error")
+          .in("account_id", realIds).eq("status", "open")
+          .order("expires_at", { ascending: true }).limit(500)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  const openTrades = (demoOpenResult.data ?? []).map((trade) => ({ ...trade, account_type: "demo" as const }));
+  const realOpenTrades = (realOpenResult.data ?? []).map((trade) => ({ ...trade, account_type: "real" as const }));
+  const allOpenTrades = [...openTrades, ...realOpenTrades];
+  if (demoOpenResult.error || realOpenResult.error) {
+    console.error("Pending settlement lookup failed", demoOpenResult.error?.code ?? realOpenResult.error?.code ?? "database_error");
+    sendError(res, 503, "Pending settlement trades could not be loaded.");
+    return;
+  }
+  const latestCron = (runs.data ?? []).find((run) => run.source === "cron") ?? null;
+  const lastSuccessfulCron = (runs.data ?? []).find((run) => run.source === "cron" && ["completed", "partial"].includes(run.status)) ?? null;
+  const durations = (runs.data ?? [])
+    .map((run) => run.duration_ms)
+    .filter((duration): duration is number => typeof duration === "number");
+  const avgDurationMs = durations.length
+    ? Math.round(durations.reduce((sum, duration) => sum + duration, 0) / durations.length)
+    : null;
+  const manualReview = allOpenTrades.filter((trade) => ["failed", "manual_review"].includes(trade.settlement_state));
+  const retrying = allOpenTrades.filter((trade) => trade.settlement_state === "retry");
+  const allAttempts = [...(attempts.data ?? []), ...(realAttempts.data ?? [])]
+    .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
+  const recentDerivErrors = allAttempts.filter((attempt) => attempt.error_code !== null);
+  const processorReady = Boolean(
+    latestCron?.completed_at && Date.parse(latestCron.completed_at) >= Date.now() - 3 * 60_000 && latestCron.status !== "failed",
+  );
+  res.json({
+    processor: {
+      status: processorReady ? "online" : "waiting",
+      lastRunAt: latestCron?.completed_at ?? latestCron?.started_at ?? null,
+      lastSuccessfulAt: lastSuccessfulCron?.completed_at ?? null,
+      averageDurationMs: avgDurationMs,
+      latestRun: latestCron,
+    },
+    pendingTrades: allOpenTrades.length,
+    pendingDemoTrades: openTrades.length,
+    pendingRealTrades: realOpenTrades.length,
+    failedSettlements: manualReview.length,
+    failedRealSettlements: realOpenTrades.filter((trade) => ["failed", "manual_review"].includes(trade.settlement_state)).length,
+    retryCount: retrying.reduce((sum, trade) => sum + Number(trade.settlement_attempt_count), 0),
+    realRetryCount: realOpenTrades.filter((trade) => trade.settlement_state === "retry").reduce((sum, trade) => sum + Number(trade.settlement_attempt_count), 0),
+    derivHistoryErrors: recentDerivErrors.length,
+    recentDerivErrors: recentDerivErrors.slice(0, 20),
+    pending: allOpenTrades.slice(0, 50),
+    recentAttempts: allAttempts.slice(0, 50),
+  });
+});
+
+router.post("/api/v1/admin/settlements/:positionId/retry", async (req, res) => {
+  if (!requireFinanceAdmin(req, res)) return;
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.positionId)) {
+    sendError(res, 400, "A valid trade ID is required.");
+    return;
+  }
+  const db = getAdminClient();
+  if (!db) {
+    sendError(res, 503, "Settlement processor is not configured.");
+    return;
+  }
+  const { data: position, error: positionError } = await db.from("trade_positions")
+    .select("account_id").eq("id", req.params.positionId).maybeSingle();
+  if (positionError || !position) {
+    sendError(res, positionError ? 503 : 404, "Trade settlement was not found.");
+    return;
+  }
+  const { data: account, error: accountError } = await db.from("trading_accounts")
+    .select("account_type").eq("id", position.account_id).maybeSingle();
+  if (accountError || !account || !["demo", "real"].includes(account.account_type)) {
+    sendError(res, accountError ? 503 : 404, "Trade settlement was not found.");
+    return;
+  }
+  const { data, error } = await db.rpc(account.account_type === "real" ? "retry_real_trade_settlement" : "retry_demo_trade_settlement", {
+    p_position_id: req.params.positionId,
+    p_actor_user_id: currentUser(req).id,
+  });
+  if (error) {
+    console.error("Admin settlement retry failed", error.code ?? "database_error");
+    sendError(res, 503, "Settlement retry could not be queued.");
+    return;
+  }
+  if (data !== true) {
+    sendError(res, 409, "This trade settlement is not eligible for manual retry.");
+    return;
+  }
+  res.json({ queued: true });
 });
 
 router.get("/api/v1/trades/:positionId", async (req, res) => {
@@ -386,6 +701,7 @@ router.post("/api/v1/trades", async (req, res) => {
     return;
   }
   const amount = Number(amountString);
+  const accountType = body.accountType;
   const ticksDuration = body.ticksDuration;
   const barrier = body.barrierDigit;
   if (
@@ -397,6 +713,7 @@ router.post("/api/v1/trades", async (req, res) => {
     !["even_odd", "match_differ", "over_under"].includes(String(body.category)) ||
     !["EVEN", "ODD", "MATCH", "DIFFER", "OVER", "UNDER"].includes(String(body.direction)) ||
     !["stake", "payout"].includes(String(body.amountBasis)) ||
+    !["demo", "real"].includes(String(accountType)) ||
     !Number.isInteger(ticksDuration) ||
     Number(ticksDuration) < 1 ||
     Number(ticksDuration) > 5 ||
@@ -408,7 +725,39 @@ router.post("/api/v1/trades", async (req, res) => {
     return;
   }
 
-  const { data, error } = await db.rpc("place_server_trade", {
+  const { data: instrument, error: instrumentError } = await db
+    .from("instruments")
+    .select("symbol,decimals,interval_ms,enabled")
+    .eq("symbol", body.symbol)
+    .maybeSingle();
+  const { data: control, error: controlError } = await db
+    .from("market_instrument_controls")
+    .select("enabled")
+    .eq("symbol", body.symbol)
+    .maybeSingle();
+  if (instrumentError || controlError) {
+    console.error("Trade market lookup failed", instrumentError?.code ?? controlError?.code ?? "database_error");
+    sendError(res, 503, "Market configuration could not be loaded.");
+    return;
+  }
+  if (!instrument?.enabled || !control?.enabled) {
+    sendError(res, 409, "This market is currently disabled.");
+    return;
+  }
+
+  let entryTick;
+  try {
+    entryTick = await getFreshDerivEntryTick(String(body.symbol), Number(instrument.decimals));
+  } catch (error) {
+    const providerError = error instanceof DerivHistoryError
+      ? error
+      : new DerivHistoryError("PROVIDER_UNAVAILABLE", "Deriv entry price could not be verified.");
+    console.error("Deriv trade entry quote unavailable", providerError.code);
+    sendError(res, 503, "A current Deriv price could not be verified. Wait for a fresh provider tick and try again.");
+    return;
+  }
+
+  const { data, error } = await db.rpc(accountType === "real" ? "place_real_server_trade" : "place_demo_server_trade", {
     p_user_id: currentUser(req).id,
     p_idempotency_key: idempotencyKey,
     p_symbol: body.symbol,
@@ -418,6 +767,8 @@ router.post("/api/v1/trades", async (req, res) => {
     p_amount: amountString,
     p_amount_basis: body.amountBasis,
     p_ticks_duration: Number(ticksDuration),
+    p_entry_price: entryTick.price,
+    p_entry_epoch: entryTick.epoch,
   });
   if (error) {
     console.error("Server trade request rejected", error.message);
@@ -587,8 +938,7 @@ router.get("/api/v1/admin/overview", async (req, res) => {
     deposits,
     pendingWithdrawals,
     settings,
-    worker,
-    ticks,
+    processorRuns,
   ] = await Promise.all([
     db.from("profiles").select("id", { count: "exact", head: true }),
     db.from("trading_accounts").select("balance").eq("account_type", "real").eq("currency", "USD").limit(10000),
@@ -600,24 +950,20 @@ router.get("/api/v1/admin/overview", async (req, res) => {
     db.from("payhero_deposits").select("amount_kes,internal_status,created_at").gte("created_at", monthStart).limit(10000),
     db.from("withdrawal_requests").select("id", { count: "exact", head: true }).eq("status", "pending"),
     db.from("market_runtime_settings").select("market_data_enabled,orders_enabled,tick_stale_threshold_ms,minimum_stake,maximum_stake").eq("singleton", true).maybeSingle(),
-    db.from("market_worker_lease").select("owner_id,expires_at,heartbeat_at").eq("singleton", true).maybeSingle(),
-    db.from("market_latest_ticks").select("symbol,worker_id,received_at"),
+    db.from("demo_settlement_processor_runs").select("source,status,started_at,completed_at").eq("source", "cron").order("started_at", { ascending: false }).limit(1),
   ]);
 
   const failure = usersCount.error ?? accountRows.error ?? recentUsers.error ?? recentTrades.error ??
-    monthTrades.error ?? openPositions.error ?? todayTradesCount.error ?? deposits.error ?? pendingWithdrawals.error ?? settings.error ?? worker.error ?? ticks.error;
+    monthTrades.error ?? openPositions.error ?? todayTradesCount.error ?? deposits.error ?? pendingWithdrawals.error ?? settings.error ?? processorRuns.error;
   if (failure || !settings.data) {
     console.error("Admin overview query failed", failure?.code ?? "missing_runtime_settings");
     sendError(res, 503, "Admin database data could not be loaded. Verify the Supabase schema migrations.");
     return;
   }
 
-  const workerReady = Boolean(worker.data?.expires_at && Date.parse(worker.data.expires_at) > Date.now());
-  const freshTickCount = (ticks.data ?? []).filter((tick) =>
-    worker.data?.owner_id === tick.worker_id &&
-    Date.parse(tick.received_at) >= Date.now() - settings.data!.tick_stale_threshold_ms,
-  ).length;
-  const tradingReady = Boolean(settings.data.market_data_enabled && settings.data.orders_enabled && workerReady && freshTickCount > 0);
+  const latestCron = processorRuns.data?.[0] ?? null;
+  const processorReady = Boolean(latestCron?.completed_at && Date.parse(latestCron.completed_at) >= Date.now() - 3 * 60_000 && latestCron.status !== "failed");
+  const tradingReady = Boolean(settings.data.market_data_enabled && settings.data.orders_enabled);
   const tradeRows = monthTrades.data ?? [];
   const depositRows = deposits.data ?? [];
   const realBalanceUsd = (accountRows.data ?? []).reduce((sum, account) => sum + Number(account.balance || 0), 0);
@@ -642,10 +988,9 @@ router.get("/api/v1/admin/overview", async (req, res) => {
     trading: {
       marketDataEnabled: settings.data.market_data_enabled,
       ordersConfigured: settings.data.orders_enabled,
-      workerReady,
-      freshTickCount,
+      processorReady,
+      lastProcessorAt: latestCron?.completed_at ?? null,
       ready: tradingReady,
-      workerHeartbeatAt: worker.data?.heartbeat_at ?? null,
     },
   });
 });
@@ -657,16 +1002,10 @@ router.get("/api/v1/admin/markets", async (req, res) => {
     sendError(res, 503, "Market controls are not configured.");
     return;
   }
-  const [settings, controls, instruments, lease, ticks, openPositions, audit] = await Promise.all([
+  const [settings, controls, instruments, openPositions, audit] = await Promise.all([
     db.from("market_runtime_settings").select("*").eq("singleton", true).maybeSingle(),
     db.from("market_instrument_controls").select("*").order("symbol"),
     db.from("instruments").select("symbol,name,short_name,category,decimals"),
-    db
-      .from("market_worker_lease")
-      .select("owner_id,expires_at,heartbeat_at")
-      .eq("singleton", true)
-      .maybeSingle(),
-    db.from("market_latest_ticks").select("symbol,price,digit,received_at"),
     db.from("trade_positions").select("id", { count: "exact", head: true }).eq("status", "open"),
     db
       .from("market_admin_audit")
@@ -675,30 +1014,28 @@ router.get("/api/v1/admin/markets", async (req, res) => {
       .limit(20),
   ]);
   const failure =
-    settings.error ?? controls.error ?? instruments.error ?? lease.error ?? ticks.error;
+    settings.error ?? controls.error ?? instruments.error ?? openPositions.error ?? audit.error;
   if (failure || !settings.data) {
     console.error("Market admin data lookup failed", failure);
     sendError(res, 503, "Market controls could not be loaded.");
     return;
   }
-  const tickBySymbol = new Map((ticks.data ?? []).map((tick) => [tick.symbol, tick]));
   const instrumentBySymbol = new Map(
     (instruments.data ?? []).map((inst) => [inst.symbol, inst]),
   );
   res.json({
     settings: settings.data,
-    worker: lease.data,
-    redis: getRedisHealth(),
     openPositionsCount: openPositions.count ?? 0,
     recentAudit: audit.data ?? [],
     markets: (controls.data ?? []).map((control) => {
       const meta = instrumentBySymbol.get(control.symbol);
       return {
         ...control,
+        available: true,
         name: meta?.name ?? control.symbol,
         category: meta?.category ?? "Synthetic",
         decimals: meta?.decimals ?? 2,
-        latestTick: tickBySymbol.get(control.symbol) ?? null,
+        latestTick: null,
       };
     }),
   });
@@ -744,12 +1081,6 @@ router.patch("/api/v1/admin/markets/runtime", async (req, res) => {
     sendError(res, 503, "Market configuration could not be saved.");
     return;
   }
-  await publishControlUpdate({
-    type: "runtime_updated",
-    marketDataEnabled: body.marketDataEnabled,
-    ordersEnabled: body.ordersEnabled,
-    updatedAt: new Date().toISOString(),
-  });
   res.json({ settings: data });
 });
 
@@ -775,12 +1106,6 @@ router.patch("/api/v1/admin/markets/:symbol", async (req, res) => {
     sendError(res, error.code === "P0002" ? 404 : 503, "Market control could not be saved.");
     return;
   }
-  await publishControlUpdate({
-    type: "instrument_updated",
-    symbol: req.params.symbol,
-    enabled: req.body.enabled,
-    updatedAt: new Date().toISOString(),
-  });
   res.json({ market: data });
 });
 

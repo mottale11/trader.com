@@ -1,68 +1,123 @@
-# Production trading operations
+# Serverless real and demo trading deployment
 
-## Deployment boundary
+## Runtime model
 
-Vercel hosts the Vite build and request/response Express API. It does not host the
-long-lived Deriv settlement process. On a persistent Node host (`npm start`), the
-server automatically runs the leased settlement worker when `VERCEL !== "1"` and
-`SETTLEMENT_WORKER_MODE` is not `"external"`. On Vercel (`VERCEL=1`), run
-`npm run worker` on a continuously available worker host with automatic restart.
-Do not use a Vercel Function or a Hobby cron schedule for tick-by-tick settlement.
+This repository uses Vite, Express, and a Vercel Function. Browser charts connect
+directly to Deriv's public WebSocket for display. A browser tick is never sent to
+the database as an authoritative entry or settlement price.
 
-The worker and API require server-only `SUPABASE_URL` and
-`SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SECRET_KEY`). The worker also uses
-`DERIV_PUBLIC_WS_URL`; the browser uses the public `VITE_DERIV_PUBLIC_WS_URL`.
-Keep service-role/secret and PayHero credentials out of every `VITE_` variable.
+Real and demo orders obtain their entry tick from Deriv `ticks_history` in the server API.
+The server computes the expiry timestamp from the verified entry epoch, the
+contract's tick duration, and the instrument interval in `public.instruments`:
 
-## Redis pub/sub & tick cache
+- `1HZ*` instruments use a 1 second interval.
+- `R_*` instruments use a 2 second interval.
 
-Configure `REDIS_URL` (standard `redis://` or TLS `rediss://`) for multi-instance
-pub/sub (`traderprofx:market:ticks:*`), latest-tick caching (`traderprofx:market:latest:*`),
-and instant admin control invalidation (`traderprofx:market:controls:updated`). When
-`REDIS_URL` is omitted, the server operates in single-instance memory mode with
-PostgreSQL persistence.
+At expiry, the server asks Deriv for ticks between entry and expiry and accepts only
+a tick whose epoch equals the stored expiry epoch. It does not use a browser quote
+or substitute a later tick. Missing or invalid ticks leave the trade open and
+schedule a retry. The retry delays are 10, 20, 45, 90, 180, then 300 seconds;
+after eight attempts the trade enters manual review.
 
-## Database rollout
+Online clients request settlement as soon as a trade expires. Supabase Cron invokes
+the Vercel settlement endpoint every minute as the closed-browser fallback. Each
+run claims at most two demo and two real trades using row locks and `SKIP LOCKED`. Database state
+transitions, claim tokens, unique settlement events, and payout transaction
+references make retries and overlapping invocations idempotent.
 
-For a new or existing Supabase project, apply in order:
+There is no persistent settlement worker or Redis requirement. The old `npm run
+worker` process has been removed. Vercel's Function timeout is set to 60 seconds
+for this small bounded batch.
+
+## Real and demo accounts
+
+The migration provisions each user an isolated USD 10,000 demo account. Demo
+orders debit and settle against that account. The separate real-account path
+requires a funded real USD account; it reserves stake and posts any verified
+payout to that same account in an atomic database transaction. M-Pesa deposits
+continue to credit the real account through the KES ledger and FX record. Both
+account types use server-fetched Deriv entry ticks, exact expiry ticks, the same
+server-side contract rules, idempotency controls, risk limits, and scheduled
+settlement fallback. This is Traderprofx's internally settled contract product;
+it does not place a Deriv contract on a customer's Deriv account.
+
+## Apply the database migration
+
+Apply the existing schema and migrations in order, including:
+
 1. `supabase/schema.sql`
 2. `supabase/migrations/20261210000000_payhero_kes_wallet.sql`
 3. `supabase/migrations/20261211000000_server_authoritative_trading.sql`
 4. `supabase/migrations/20261212000000_enable_order_entry.sql`
 5. `supabase/migrations/20261213000000_manual_mpesa_withdrawals.sql`
 6. `supabase/migrations/20261214000000_traderprofx_brand.sql`
+7. `supabase/migrations/20261215000000_serverless_demo_settlement.sql`
+8. `supabase/migrations/20261216000000_daraja_stk_push.sql`
+9. `supabase/migrations/20261217000000_real_wallet_trading.sql`
 
-The production site URL is `https://www.traderprofx.site`. Set the deployment's
-`APP_URL` environment variable to this URL so PayHero callbacks and generated API
-links use the branded domain.
+The serverless settlement migration enables `pg_cron`, `pg_net`, and Vault, creates
+attempt/event/run tables and settlement RPCs, enables order controls, and registers
+a one-minute Cron job. The real-wallet migration installs separate real-account
+order, settlement, retry, and audit functions.
 
-The trading migration creates persistent market controls, worker lease, latest-tick
-state, idempotent `place_server_trade` RPC, `publish_deriv_tick` tick-settlement RPC,
-`service_role` table grants, real USD account provisioning, and PayHero FX conversion
-at 125 KES per USD.
+## Configure Vault, Cron, and Vercel
 
-## Admin controls & verification
+1. Generate a unique random secret with at least 32 characters. Do not commit it.
+2. Set `SETTLEMENT_PROCESSOR_SECRET` to that value in Vercel's server environment.
+3. Replace the placeholder `secret_value` in
+   `supabase/serverless_settlement_setup.sql` with the same value, then run that
+   file in the Supabase SQL Editor. It stores the Vercel endpoint and shared secret
+   in Vault and ensures the one-minute Cron job is scheduled.
+4. Add these server-only Vercel variables:
 
-- Run `supabase/admin_access.sql` after creating the admin Auth user. It adds the user to
-  the UI allowlist and sets the trusted `app_metadata.role = "finance_admin"` claim used by
-  the server APIs. Sign out and back in after the SQL runs so the JWT refreshes.
-- Visit `/admin/markets` as a `finance_admin` user
-  to manage persistent runtime settings (`market_data_enabled`, `orders_enabled`,
-  `tick_stale_threshold_ms`, `minimum_stake`, `maximum_stake`), per-instrument enables,
-  worker lease & Redis health, and the audit log.
-- Visit `/admin/deposits` as a `finance_admin` user to inspect and reconcile PayHero
-  M-Pesa deposits.
-- Visit `/admin/withdrawals` as a `finance_admin` user to review manual M-Pesa requests.
-  The requested USD is reserved immediately. Rejecting a request returns it; marking it
-  paid records the manual M-Pesa transfer and does not send money from the app.
-- `place_server_trade` fails closed whenever `orders_enabled` is false, the worker
-  lease is expired, or the instrument's latest tick is older than `tick_stale_threshold_ms`.
+   - `SUPABASE_URL`
+   - `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SECRET_KEY`)
+   - `SETTLEMENT_PROCESSOR_SECRET`
+   - `DERIV_PUBLIC_WS_URL=wss://api.derivws.com/trading/v1/options/ws/public`
+   - `APP_URL=https://www.traderprofx.site`
 
-## External payment and execution providers
+   Keep the Supabase service key and settlement secret out of every `VITE_` variable.
+5. Deploy the Vercel app after setting these variables.
 
-The app's current trade RPC places and settles positions against live public Deriv ticks
-inside this app's own USD account ledger. It does not submit contracts to a user's Deriv
-account. Deposits use PayHero STK Push and require the real channel ID and callback URL in
-the backend environment. There is no outbound payout provider configured in this codebase;
-withdrawals are manual M-Pesa requests handled by an administrator. USDT and card payment
-methods are marked as coming soon and cannot be submitted.
+The Cron job sends a POST to
+`https://www.traderprofx.site/api/v1/internal/settlements/process`. The endpoint
+accepts only the shared settlement secret header. User-triggered settlement uses
+the authenticated user's session and only claims that user's expired trade from
+the matching demo or real account.
+
+Supabase Cron and `pg_net` are used for the scheduled HTTP call; see the official
+[Supabase Cron guide](https://supabase.com/docs/guides/cron) and
+[scheduled Edge Function guide](https://supabase.com/docs/guides/functions/schedule-functions).
+Deriv's [ticks_history API](https://developers.deriv.com/docs/data/ticks-history/)
+is public and does not require account trading credentials.
+
+## Verify the rollout
+
+- Supabase Cron should show an active job named `traderprofx-demo-settlement` with
+  schedule `* * * * *`.
+- In `/admin/dashboard`, the trade settlement processor should report online after
+  its first completed Cron invocation. The dashboard shows last successful run,
+  pending trades, failures/manual review, retry counts, average duration, and Deriv
+  history errors.
+- `/admin/markets` shows market toggles and settlement queue state. No Redis
+connection or worker lease is used for order readiness. The scheduled call handles
+both account types in one Vercel function invocation.
+- The trading status API fails closed if Cron has not completed a successful or
+  partial run within the last three minutes, if orders are paused, or if no market
+  is enabled. The trade RPC independently enforces the same processor heartbeat.
+- A user who stays online requests settlement immediately after expiry. Cron
+  retries due real and demo trades even when that user closes the browser.
+- Deriv errors and missing exact expiry ticks are recorded per attempt. After the
+  retry limit, an administrator can inspect the trade and queue a manual retry.
+
+## Operational limits
+
+Cron runs every minute and claims at most two due trades per account type per
+invocation (four total) to keep
+database and provider traffic bounded for MVP validation. On-demand requests allow
+online trades to settle sooner. If the required exact timestamp is missing, the
+processor retries; it never estimates a price or settles with a stale quote.
+
+The app still uses the server-side Supabase credential for other Express API
+operations. It must only exist in the Vercel server environment, never in the
+browser bundle.

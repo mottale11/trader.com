@@ -30,11 +30,32 @@ interface AdminOverviewData {
   trading: {
     marketDataEnabled: boolean;
     ordersConfigured: boolean;
-    workerReady: boolean;
-    freshTickCount: number;
+    processorReady: boolean;
+    lastProcessorAt: string | null;
     ready: boolean;
-    workerHeartbeatAt: string | null;
   };
+}
+
+interface SettlementMonitoringData {
+  processor: {
+    status: "online" | "waiting";
+    lastRunAt: string | null;
+    lastSuccessfulAt: string | null;
+    averageDurationMs: number | null;
+    latestRun: null | {
+      claimed_count: number;
+      settled_count: number;
+      retry_count: number;
+      failed_count: number;
+      deriv_error_count: number;
+      duration_ms: number | null;
+    };
+  };
+  pendingTrades: number;
+  failedSettlements: number;
+  retryCount: number;
+  derivHistoryErrors: number;
+  recentDerivErrors: Array<{ position_id: string; attempt_number: number; error_code: string | null; started_at: string }>;
 }
 
 const money = (value: number, currency = "USD") => new Intl.NumberFormat("en-US", {
@@ -45,6 +66,7 @@ const shortId = (id: string) => `${id.slice(0, 8)}…`;
 
 export const AdminDashboard: React.FC = () => {
   const [data, setData] = useState<AdminOverviewData | null>(null);
+  const [settlement, setSettlement] = useState<SettlementMonitoringData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -52,7 +74,12 @@ export const AdminDashboard: React.FC = () => {
     setLoading(true);
     setError("");
     try {
-      setData(await backendRequest<AdminOverviewData>("/api/v1/admin/overview"));
+      const [overview, settlementStatus] = await Promise.all([
+        backendRequest<AdminOverviewData>("/api/v1/admin/overview"),
+        backendRequest<SettlementMonitoringData>("/api/v1/admin/settlements"),
+      ]);
+      setData(overview);
+      setSettlement(settlementStatus);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Admin database data could not be loaded.");
     } finally {
@@ -70,10 +97,10 @@ export const AdminDashboard: React.FC = () => {
   const metrics = data ? [
     { label: "Registered users", value: data.usersCount.toLocaleString(), note: "Supabase profiles", icon: Users },
     { label: "Real account balances", value: money(data.realBalanceUsd), note: "USD accounts", icon: CircleDollarSign },
-    { label: "Open positions", value: data.openPositionsCount.toLocaleString(), note: "Current database records", icon: Activity },
+    { label: "Open positions", value: data.openPositionsCount.toLocaleString(), note: "Includes pending real and demo settlements", icon: Activity },
     { label: "Trades today", value: data.tradesTodayCount.toLocaleString(), note: "Since 00:00 UTC", icon: Clock3 },
     { label: "Stake volume · 30 days", value: money(data.tradingVolume30dUsd), note: "Recorded trade stakes", icon: ArrowUpRight },
-    { label: "Completed deposits · 30 days", value: money(data.completedDeposits30dKes, "KES"), note: `${data.completedDepositsCount30d} completed PayHero deposits`, icon: ArrowDownToLine },
+    { label: "Completed deposits · 30 days", value: money(data.completedDeposits30dKes, "KES"), note: `${data.completedDepositsCount30d} M-Pesa deposits (including legacy PayHero)`, icon: ArrowDownToLine },
     { label: "Pending withdrawals", value: data.pendingWithdrawalsCount.toLocaleString(), note: "Manual M-Pesa requests", icon: Clock3 },
   ] : [];
 
@@ -103,9 +130,28 @@ export const AdminDashboard: React.FC = () => {
 
         {loading && !data ? <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-8 text-center text-sm text-[var(--text-secondary)]">Loading live database data…</div> : data && <>
           <section className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${data.trading.ready ? "border-[var(--success-border)] bg-[var(--success-bg)]" : "border-[var(--warning)]/30 bg-[var(--warning)]/5"}`}>
-            <div><div className="text-sm font-bold">Order entry {data.trading.ready ? "ready" : "not ready"}</div><p className="mt-1 text-xs text-[var(--text-secondary)]">Market data {data.trading.marketDataEnabled ? "enabled" : "disabled"} · orders {data.trading.ordersConfigured ? "enabled" : "paused"} · settlement worker {data.trading.workerReady ? "connected" : "offline"} · {data.trading.freshTickCount} fresh ticks</p></div>
+            <div><div className="text-sm font-bold">Real and demo order entry {data.trading.ready ? "available" : "unavailable"}</div><p className="mt-1 text-xs text-[var(--text-secondary)]">Market data {data.trading.marketDataEnabled ? "enabled" : "disabled"} · order control {data.trading.ordersConfigured ? "enabled" : "disabled"} · settlement fallback {data.trading.processorReady ? "online" : "waiting"} · {data.trading.lastProcessorAt ? `last run ${new Date(data.trading.lastProcessorAt).toLocaleString()}` : "no completed run"}</p></div>
             <div className="flex flex-wrap gap-2 self-start sm:self-auto"><a href="/admin/markets" className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-[var(--border-main)] px-3 text-xs font-semibold hover:bg-[var(--bg-card)]">Markets <ArrowUpRight size={14} /></a><a href="/admin/deposits" className="inline-flex h-9 items-center justify-center rounded-lg border border-[var(--border-main)] px-3 text-xs font-semibold hover:bg-[var(--bg-card)]">Deposits</a><a href="/admin/withdrawals" className="inline-flex h-9 items-center justify-center rounded-lg border border-[var(--border-main)] px-3 text-xs font-semibold hover:bg-[var(--bg-card)]">Withdrawals</a></div>
           </section>
+
+          {settlement && <section className="space-y-3 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div><h2 className="text-sm font-bold">Trade settlement processor</h2><p className="mt-1 text-[11px] text-[var(--text-muted)]">Real and demo settlement use exact expiry ticks from Deriv historical data.</p></div>
+              <span className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${settlement.processor.status === "online" ? "border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success)]" : "border-[var(--warning)]/30 bg-[var(--warning)]/5 text-[var(--warning)]"}`}>{settlement.processor.status}</span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+              {[
+                ["Last successful run", settlement.processor.lastSuccessfulAt ? new Date(settlement.processor.lastSuccessfulAt).toLocaleString() : "Never"],
+                ["Pending trades", String(settlement.pendingTrades)],
+                ["Failed / review", String(settlement.failedSettlements)],
+                ["Retries", String(settlement.retryCount)],
+                ["Avg. duration", settlement.processor.averageDurationMs === null ? "—" : `${settlement.processor.averageDurationMs} ms`],
+                ["Deriv history errors", String(settlement.derivHistoryErrors)],
+              ].map(([label, value]) => <div key={label} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary)] p-3"><div className="text-[10px] text-[var(--text-muted)]">{label}</div><div className="mt-1 break-words text-xs font-semibold">{value}</div></div>)}
+            </div>
+            {settlement.recentDerivErrors.length > 0 && <div className="overflow-x-auto rounded-lg border border-[var(--border-subtle)]"><table className="w-full min-w-[520px] text-left text-xs"><thead className="bg-[var(--bg-secondary)] text-[10px] uppercase text-[var(--text-muted)]"><tr><th className="px-3 py-2">Trade</th><th className="px-3 py-2">Attempt</th><th className="px-3 py-2">Error</th><th className="px-3 py-2">When</th></tr></thead><tbody>{settlement.recentDerivErrors.slice(0, 8).map((attempt) => <tr key={`${attempt.position_id}-${attempt.attempt_number}`} className="border-t border-[var(--border-subtle)]"><td className="px-3 py-2 font-mono-num">{shortId(attempt.position_id)}</td><td className="px-3 py-2">{attempt.attempt_number}</td><td className="px-3 py-2">{attempt.error_code ?? "Unknown"}</td><td className="px-3 py-2">{new Date(attempt.started_at).toLocaleString()}</td></tr>)}</tbody></table></div>}
+            {settlement.processor.latestRun && <p className="text-[10px] text-[var(--text-muted)]">Latest batch: {settlement.processor.latestRun.claimed_count} claimed · {settlement.processor.latestRun.settled_count} settled · {settlement.processor.latestRun.retry_count} retried · {settlement.processor.latestRun.deriv_error_count} Deriv errors</p>}
+          </section>}
 
           <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {metrics.map((metric) => { const Icon = metric.icon; return <article key={metric.label} className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4"><div className="flex items-center justify-between text-[var(--text-secondary)]"><span className="text-xs">{metric.label}</span><Icon size={16} className="text-[var(--gold-primary)]" /></div><div className="mt-3 text-2xl font-bold tabular-nums">{metric.value}</div><p className="mt-1 text-[11px] text-[var(--text-muted)]">{metric.note}</p></article>; })}

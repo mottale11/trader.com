@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowLeft, CheckCircle2, Clock3, RefreshCw, ShieldCheck } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
-import { backendRequest, BackendApiError } from "../../lib/backendApi";
+import { backendRequest, BackendApiError, reportClientError } from "../../lib/backendApi";
 import { MpesaLogo, UsdtLogo } from "../ui/PaymentLogos";
 
 interface WithdrawalRequest {
@@ -35,7 +35,7 @@ export const WithdrawPage: React.FC = () => {
   useEffect(() => {
     let active = true;
     void loadRequests().catch((loadError: unknown) => {
-      if (active) setError(loadError instanceof Error ? loadError.message : "Withdrawal requests could not be loaded.");
+      if (active) setError(reportClientError("Withdrawal requests could not be loaded", loadError));
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [loadRequests]);
@@ -69,7 +69,7 @@ export const WithdrawPage: React.FC = () => {
       await Promise.allSettled([loadRequests(), refreshTrades()]);
     } catch (requestError: unknown) {
       if (requestError instanceof BackendApiError && [400, 409, 429].includes(requestError.status)) idempotencyKey.current = null;
-      setError(requestError instanceof Error ? requestError.message : "The withdrawal request could not be submitted.");
+      setError(reportClientError("Withdrawal request failed", requestError));
     } finally {
       setSubmitting(false);
     }
@@ -99,7 +99,7 @@ export const WithdrawPage: React.FC = () => {
 
           <aside className="space-y-4">
             <section className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4"><h2 className="text-sm font-bold">Other withdrawal methods</h2><div className="mt-3 flex items-center gap-3 rounded-lg border border-[var(--border-main)] bg-[var(--bg-secondary)] p-3 opacity-70"><UsdtLogo className="h-9 w-9 rounded-lg" /><div className="flex-1 text-xs font-semibold">USDT (TRC20)</div><span className="rounded-full border border-[var(--border-main)] px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-[var(--text-muted)]">Coming soon</span></div></section>
-            <section className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4"><div className="flex items-center justify-between"><h2 className="text-sm font-bold">Your withdrawal requests</h2><button type="button" aria-label="Refresh withdrawal requests" onClick={() => { setLoading(true); void loadRequests().catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not refresh requests.")).finally(() => setLoading(false)); }} className="grid h-8 w-8 place-items-center rounded-lg border border-[var(--border-main)]"><RefreshCw size={13} className={loading ? "animate-spin" : ""} /></button></div>
+            <section className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4"><div className="flex items-center justify-between"><h2 className="text-sm font-bold">Your withdrawal requests</h2><button type="button" aria-label="Refresh withdrawal requests" onClick={() => { setLoading(true); void loadRequests().catch((e: unknown) => setError(reportClientError("Withdrawal request refresh failed", e, "Could not refresh requests. Please try again."))).finally(() => setLoading(false)); }} className="grid h-8 w-8 place-items-center rounded-lg border border-[var(--border-main)]"><RefreshCw size={13} className={loading ? "animate-spin" : ""} /></button></div>
               {loading ? <p className="mt-3 text-xs text-[var(--text-muted)]">Loading requests…</p> : requests.length === 0 ? <p className="mt-3 text-xs text-[var(--text-muted)]">No withdrawal requests yet.</p> : <div className="mt-3 space-y-2">{requests.map((request) => <article key={request.id} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary)] p-3"><div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">${Number(request.amount_usd).toFixed(2)} · M-Pesa</span><span className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase ${request.status === "paid" ? "text-[var(--success)]" : request.status === "rejected" ? "text-[var(--danger)]" : "text-[var(--warning)]"}`}>{request.status === "pending" && <Clock3 size={11} />}{request.status}</span></div><p className="mt-1 text-[10px] text-[var(--text-muted)]">{request.mpesa_phone} · {new Date(request.created_at).toLocaleString()}</p>{request.admin_note && <p className="mt-1 text-[10px] text-[var(--text-secondary)]">Admin note: {request.admin_note}</p>}</article>)}</div>}
             </section>
           </aside>

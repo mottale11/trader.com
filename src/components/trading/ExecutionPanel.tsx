@@ -34,14 +34,13 @@ export const ExecutionPanel: React.FC = () => {
     getQuoteForDirection,
     placeTrade,
     orderEntryEnabled,
-    orderEntryReason,
     minimumStake,
     maximumStake,
     tradeSubmitting,
     sessionStats,
     t,
   } = useTrading();
-  const orderButtonsDisabled = !orderEntryEnabled || tradeSubmitting || accountType !== "real";
+const orderButtonsDisabled = !orderEntryEnabled || tradeSubmitting;
 
   const handleAction = (dir: ContractDirection) => {
     placeTrade(dir);
@@ -86,8 +85,8 @@ export const ExecutionPanel: React.FC = () => {
           }`}
         >
           {orderEntryEnabled
-            ? "Live server-authoritative execution & tick settlement active."
-            : `Order entry is paused. ${orderEntryReason ?? "Settlement worker unavailable."}`}
+            ? `${accountType === "real" ? "Real-money" : "Demo"} trading active. Entry and expiry prices are verified server-side with Deriv.`
+            : "Trading is temporarily unavailable. Please try again shortly."}
         </div>
 
         {/* Contract Category Tabs */}

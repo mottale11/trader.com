@@ -29,7 +29,7 @@ import { soundEngine } from "../utils/sound";
 import { TRANSLATIONS } from "../utils/i18n";
 import { supabase } from "../lib/supabase";
 import type { Session, User as SupabaseUser } from "@supabase/supabase-js";
-import { backendRequest, BackendApiError } from "../lib/backendApi";
+import { backendRequest, reportClientError } from "../lib/backendApi";
 
 interface ContractQuote {
   stake: number;
@@ -199,7 +199,6 @@ interface TradingContextValue {
   latestTick: TickPoint | null;
   marketDataStatus: MarketDataStatus;
   orderEntryEnabled: boolean;
-  orderEntryReason: string | null;
   minimumStake: number;
   maximumStake: number;
   tradeSubmitting: boolean;
@@ -314,9 +313,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [backendSettingsLoaded, setBackendSettingsLoaded] = useState(false);
   const [backendLimitsLoaded, setBackendLimitsLoaded] = useState(false);
 
-  const [accountType, setAccountType] = useState<AccountType>(() =>
-    "real"
-  );
+  const [accountType, setAccountType] = useState<AccountType>("demo");
   const [platformMode, setPlatformMode] = useState<PlatformMode>("Traderprofx Trader");
   const [demoBalance, setDemoBalance] = useState<number>(0);
   const [realBalance, setRealBalance] = useState<number>(0);
@@ -351,14 +348,12 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const providerActiveSymbolsRef = useRef(new Set<string>());
   const lastBrowserTickAtRef = useRef<number | null>(null);
   const [orderEntryEnabled, setOrderEntryEnabled] = useState(false);
-  const [orderEntryReason, setOrderEntryReason] = useState<string | null>(
-    "The persistent settlement worker is not running.",
-  );
   const [minimumStake, setMinimumStake] = useState(0.35);
   const [maximumStake, setMaximumStake] = useState(5000);
   const [tradeSubmitting, setTradeSubmitting] = useState(false);
   const tradeSubmitLockRef = useRef(false);
   const previousOpenIdsRef = useRef<Set<string>>(new Set());
+  const settlementRequestAtRef = useRef(new Map<string, number>());
 
   const requestMarketSymbol = useCallback((symbol: string) => {
     const socket = marketSocketRef.current;
@@ -378,7 +373,10 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       providerSubscriptionIdsRef.current.delete(previousSymbol);
     }
-    if (!symbol) return;
+    if (!symbol) {
+      subscribedSymbolRef.current = null;
+      return;
+    }
     if (previousSymbol === symbol && providerSubscriptionIdsRef.current.has(symbol)) return;
     subscribedSymbolRef.current = symbol;
     providerRequestIdRef.current += 1;
@@ -421,7 +419,6 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [autoBotRunning, setAutoBotRunning] = useState(false);
   const [autoDirection, setAutoDirection] = useState<ContractDirection>("EVEN");
   const [positions, setPositions] = useState<Position[]>([]);
-  const settlementRefreshErrorRef = useRef(false);
 
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -511,7 +508,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (error) {
       pushToast({
         title: "Profile could not be loaded",
-        description: error.message,
+        description: reportClientError("Profile could not be loaded", error, "Your profile is temporarily unavailable. Please try again."),
         variant: "danger",
       });
       return;
@@ -556,24 +553,24 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const accountTypeById = new Map<string, AccountType>();
     if (accountsResult.error) {
-      pushToast({ title: "Accounts could not be loaded", description: accountsResult.error.message, variant: "danger" });
+      pushToast({ title: "Accounts could not be loaded", description: reportClientError("Accounts could not be loaded", accountsResult.error, "Your account details are temporarily unavailable."), variant: "danger" });
     } else {
       for (const account of accountsResult.data ?? []) {
         const type = account.account_type === "demo" ? "demo" : "real";
         accountTypeById.set(account.id, type);
         if (type === "real") setRealBalance(Number(account.balance));
+        if (type === "demo") setDemoBalance(Number(account.balance));
       }
-      setDemoBalance(0);
     }
 
     if (settingsResult.error) {
-      pushToast({ title: "Preferences could not be loaded", description: settingsResult.error.message, variant: "danger" });
+      pushToast({ title: "Preferences could not be loaded", description: reportClientError("Preferences could not be loaded", settingsResult.error, "Your preferences are temporarily unavailable."), variant: "danger" });
     } else if (settingsResult.data) {
       const settings = settingsResult.data;
       if (settings.theme === "light" || settings.theme === "dark") setThemeState(settings.theme);
       setSoundEnabled(Boolean(settings.sound_enabled));
       if (["EN", "FR", "ES", "DE"].includes(settings.language)) setLanguage(settings.language as LanguageCode);
-      setAccountType(settings.selected_account === "demo" ? "demo" : "real");
+      setAccountType(settings.selected_account === "real" ? "real" : "demo");
       if (settings.chart_style === "line" || settings.chart_style === "candle" || settings.chart_style === "area") {
         setChartStyle(settings.chart_style);
       }
@@ -596,7 +593,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     if (positionsResult.error) {
-      pushToast({ title: "Trade history could not be loaded", description: positionsResult.error.message, variant: "danger" });
+      pushToast({ title: "Trade history could not be loaded", description: reportClientError("Trade history could not be loaded", positionsResult.error, "Your trade history is temporarily unavailable."), variant: "danger" });
     } else {
       setPositions((positionsResult.data ?? []).map((row): Position => ({
         id: row.id,
@@ -612,6 +609,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         entryPrice: String(row.entry_price),
         entryDigit: row.entry_digit,
         entryTime: new Date(row.entry_at).getTime(),
+        expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : undefined,
         ticksDuration: row.ticks_duration,
         ticksRemaining: row.ticks_remaining,
         exitPrice: row.exit_price === null ? undefined : String(row.exit_price),
@@ -624,7 +622,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     if (transactionsResult.error) {
-      pushToast({ title: "Transactions could not be loaded", description: transactionsResult.error.message, variant: "danger" });
+      pushToast({ title: "Transactions could not be loaded", description: reportClientError("Transactions could not be loaded", transactionsResult.error, "Your transaction history is temporarily unavailable."), variant: "danger" });
     } else {
       setTransactions((transactionsResult.data ?? []).map((row): TransactionRecord => ({
         id: row.id,
@@ -641,7 +639,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     if (notificationsResult.error) {
-      pushToast({ title: "Notifications could not be loaded", description: notificationsResult.error.message, variant: "danger" });
+      pushToast({ title: "Notifications could not be loaded", description: reportClientError("Notifications could not be loaded", notificationsResult.error, "Your notifications are temporarily unavailable."), variant: "danger" });
     } else {
       setNotifications((notificationsResult.data ?? []).map((row): AppNotification => ({
         id: row.id,
@@ -654,7 +652,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     if (limitsResult.error) {
-      pushToast({ title: "Trading limits could not be loaded", description: limitsResult.error.message, variant: "danger" });
+      pushToast({ title: "Trading limits could not be loaded", description: reportClientError("Trading limits could not be loaded", limitsResult.error, "Your trading limits are temporarily unavailable."), variant: "danger" });
     } else if (limitsResult.data) {
       const row = limitsResult.data;
       setLimits({
@@ -668,7 +666,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setBackendLimitsLoaded(!limitsResult.error);
 
     if (messagesResult.error) {
-      pushToast({ title: "Support messages could not be loaded", description: messagesResult.error.message, variant: "danger" });
+      pushToast({ title: "Support messages could not be loaded", description: reportClientError("Support messages could not be loaded", messagesResult.error, "Your messages are temporarily unavailable."), variant: "danger" });
     } else {
       setChatMessages((messagesResult.data ?? []).map((row): ChatMessage => ({
         id: row.id,
@@ -721,7 +719,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
         setRealBalance(0);
         setDemoBalance(0);
-        setAccountType("real");
+        setAccountType("demo");
       }
       setAuthLoading(false);
     };
@@ -735,7 +733,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (error) {
         pushToast({
           title: "Authentication session could not be loaded",
-          description: error.message,
+          description: reportClientError("Authentication session could not be loaded", error, "Your session could not be verified. Please sign in again."),
           variant: "danger",
         });
         setAuthLoading(false);
@@ -770,7 +768,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (active && error) {
           pushToast({
             title: "Preferences could not be saved",
-            description: error.message,
+            description: reportClientError("Preferences could not be saved", error, "Your preferences could not be saved. Please try again."),
             variant: "danger",
           });
         }
@@ -811,7 +809,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (active && error) {
           pushToast({
             title: "Trading limits could not be saved",
-            description: error.message,
+            description: reportClientError("Trading limits could not be saved", error, "Your trading limits could not be saved. Please try again."),
             variant: "danger",
           });
         }
@@ -1005,7 +1003,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (!disposed) {
               setMarketDataStatus((previous) => ({
                 ...previous,
-                lastError: error instanceof Error ? error.message : "Market controls could not be loaded.",
+                lastError: reportClientError("Market controls could not be loaded", error, "Market controls are temporarily unavailable."),
               }));
             }
           });
@@ -1014,7 +1012,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
               if (!disposed) {
                 setMarketDataStatus((previous) => ({
                   ...previous,
-                  lastError: error instanceof Error ? error.message : "Market controls could not be refreshed.",
+                  lastError: reportClientError("Market controls could not be refreshed", error, "Market controls are temporarily unavailable."),
                 }));
               }
             });
@@ -1052,8 +1050,9 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (message.error) {
             setMarketDataStatus((previous) => ({
               ...previous,
-              lastError: message.error?.message ?? "The Deriv market feed rejected a request.",
+              lastError: "The live market feed is reconnecting.",
             }));
+            reportClientError("Deriv market feed rejected a request", message.error);
             return;
           }
 
@@ -1189,12 +1188,13 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
             lastError: "Could not connect to the market-data service.",
             errorCount: previous.errorCount + 1,
           }));
+          connection.close();
         });
       } catch (error) {
         setMarketDataStatus((previous) => ({
           ...previous,
           status: "disconnected",
-          lastError: error instanceof Error ? error.message : "Could not connect to the market-data service.",
+          lastError: reportClientError("Market data connection failed", error, "The live market feed is reconnecting."),
         }));
         scheduleReconnect();
       }
@@ -1209,6 +1209,12 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       marketAuthenticatedRef.current = false;
       subscribedSymbolRef.current = null;
       providerActiveSymbolsRef.current.clear();
+      if (socket?.readyState === WebSocket.OPEN) {
+        for (const subscriptionId of providerSubscriptionIdsRef.current.values()) {
+          providerRequestIdRef.current += 1;
+          socket.send(JSON.stringify({ forget: subscriptionId, req_id: providerRequestIdRef.current }));
+        }
+      }
       providerSubscriptionIdsRef.current.clear();
       historyRequestSymbolsRef.current.clear();
       if (marketSocketRef.current === socket) marketSocketRef.current = null;
@@ -1223,9 +1229,6 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     if (authLoading || !authUserId) {
       setOrderEntryEnabled(false);
-      setOrderEntryReason(
-        authLoading ? "Checking your secure session." : "Sign in to check trading availability.",
-      );
       return;
     }
 
@@ -1234,13 +1237,11 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         const status = await backendRequest<{
           orderEntryEnabled: boolean;
-          disabledReason: string | null;
           minimumStake?: number;
           maximumStake?: number;
         }>("/api/v1/trading/status");
         if (!active) return;
         setOrderEntryEnabled(status.orderEntryEnabled);
-        setOrderEntryReason(status.disabledReason);
         if (typeof status.minimumStake === "number" && Number.isFinite(status.minimumStake)) {
           setMinimumStake(status.minimumStake);
         }
@@ -1250,11 +1251,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } catch (error: unknown) {
         if (!active) return;
         setOrderEntryEnabled(false);
-        setOrderEntryReason(
-          error instanceof BackendApiError
-            ? error.message
-            : "Trading readiness could not be verified.",
-        );
+        reportClientError("Trading readiness could not be verified", error);
       }
     };
 
@@ -1284,6 +1281,8 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         entry_price: number | string;
         entry_digit: number;
         entry_at: string;
+        expires_at: string | null;
+        account_id: string;
         ticks_duration: number;
         ticks_remaining: number;
         exit_price: number | string | null;
@@ -1295,6 +1294,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }>;
       transactions: Array<{
         id: string;
+        account_id: string;
         transaction_type: TransactionRecord["type"];
         amount: number | string;
         balance_after: number | string;
@@ -1304,7 +1304,12 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         created_at: string;
         description: string;
       }>;
+      accounts: Array<{ id: string; account_type: AccountType; balance: number | string }>;
+      demoBalance: number;
+      realBalance: number;
     }>("/api/v1/trades");
+
+    const accountTypeById = new Map(response.accounts.map((account) => [account.id, account.account_type]));
 
     const nextPositions: Position[] = response.positions.map((row) => ({
       id: row.id,
@@ -1313,13 +1318,14 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       category: row.contract_category,
       direction: row.direction,
       barrierDigit: row.barrier_digit ?? undefined,
-      accountType: "real",
+      accountType: accountTypeById.get(row.account_id) ?? "demo",
       stake: Number(row.stake),
       payout: Number(row.payout),
       returnPct: Number(row.return_pct),
       entryPrice: String(row.entry_price),
       entryDigit: row.entry_digit,
       entryTime: new Date(row.entry_at).getTime(),
+      expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : undefined,
       ticksDuration: row.ticks_duration,
       ticksRemaining: row.ticks_remaining,
       exitPrice: row.exit_price === null ? undefined : String(row.exit_price),
@@ -1359,7 +1365,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       response.transactions.map((row) => ({
         id: row.id,
         type: row.transaction_type,
-        accountType: "real",
+        accountType: accountTypeById.get(row.account_id) ?? "demo",
         amount: Number(row.amount),
         balanceAfter: Number(row.balance_after),
         method: row.payment_method ?? undefined,
@@ -1369,11 +1375,22 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         description: row.description,
       })),
     );
-    setRealBalance(Number(response.balance ?? 0));
+    setRealBalance(Number(response.realBalance ?? 0));
+    setDemoBalance(Number(response.demoBalance ?? response.balance ?? 0));
   }, [authUserId, pushToast, soundEnabled]);
 
   const placeTrade = useCallback(
     (dir: ContractDirection, overrideStake?: number, isAuto = false): boolean => {
+      if (currentBalance <= 0) {
+        pushToast({
+          title: "Deposit required",
+          description: accountType === "real"
+            ? "Deposit funds into your M-Pesa wallet before placing a real-money trade."
+            : "Your demo balance is empty. Reset your demo balance or switch to a funded account before trading.",
+          variant: "info",
+        });
+        return false;
+      }
       if (isAuto) {
         pushToast({
           title: "Automated trading is unavailable",
@@ -1382,18 +1399,18 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
         return false;
       }
-      if (!orderEntryEnabled || tradeSubmitLockRef.current || accountType !== "real" || !authUserId) {
+      if (!orderEntryEnabled || tradeSubmitLockRef.current || !authUserId) {
         pushToast({
-          title: "Trading is unavailable",
-          description: orderEntryReason ?? "The server-side settlement worker is not ready.",
+          title: "Trading is temporarily unavailable",
+          description: "Please try again shortly.",
           variant: "danger",
         });
         return false;
       }
       if (!supabase) {
         pushToast({
-          title: "Trading is unavailable",
-          description: "Your secure account connection is not configured.",
+          title: "Trading is temporarily unavailable",
+          description: "Please try again shortly.",
           variant: "danger",
         });
         return false;
@@ -1411,6 +1428,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
             entryPrice: number;
             entryDigit: number;
             balance?: number;
+            expiresAt?: string;
           }>("/api/v1/trades", {
             method: "POST",
             headers: { "Idempotency-Key": window.crypto.randomUUID() },
@@ -1422,12 +1440,14 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
               amount: String(overrideStake ?? stakeAmount),
               amountBasis: stakeBasis,
               ticksDuration,
+              accountType,
             }),
           });
           accepted = true;
           soundEngine.playOrder(soundEnabled);
           if (typeof result.balance === "number" && Number.isFinite(result.balance)) {
-            setRealBalance(result.balance);
+            if (accountType === "real") setRealBalance(result.balance);
+            else setDemoBalance(result.balance);
           }
           previousOpenIdsRef.current.add(result.positionId);
           pushToast({
@@ -1446,7 +1466,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
           } else {
             pushToast({
               title: "Trade was not accepted",
-              description: error instanceof Error ? error.message : "The server could not accept this trade.",
+              description: reportClientError("Trade request was not accepted", error, "Your trade could not be placed. Please try again."),
               variant: "danger",
             });
           }
@@ -1462,8 +1482,8 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       authUserId,
       barrierDigit,
       contractCategory,
+      currentBalance,
       orderEntryEnabled,
-      orderEntryReason,
       pushToast,
       refreshTrades,
       selectedSymbol,
@@ -1512,6 +1532,8 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     () => positions.filter((p) => p.status === "open"),
     [positions]
   );
+  const openPositionsRef = useRef<Position[]>(openPositions);
+  openPositionsRef.current = openPositions;
   const closedPositions = useMemo(
     () => positions.filter((p) => p.status !== "open"),
     [positions]
@@ -1519,23 +1541,31 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   useEffect(() => {
     if (!authUserId || openPositions.length === 0) return;
-    let active = true;
     let refreshing = false;
     const pollSettledTrades = async () => {
       if (refreshing) return;
       refreshing = true;
       try {
         await refreshTrades();
-        if (active) settlementRefreshErrorRef.current = false;
-      } catch {
-        if (active && !settlementRefreshErrorRef.current) {
-          pushToast({
-            title: "Trade settlement update unavailable",
-            description: "The server has not changed your account display; refresh the page to retry.",
-            variant: "danger",
+        const now = Date.now();
+        for (const position of openPositionsRef.current) {
+          if (!position.expiresAt || position.expiresAt > now) continue;
+          const lastRequestedAt = settlementRequestAtRef.current.get(position.id) ?? 0;
+          if (now - lastRequestedAt < 15_000) continue;
+          settlementRequestAtRef.current.set(position.id, now);
+          void backendRequest(`/api/v1/trades/${encodeURIComponent(position.id)}/settle`, {
+            method: "POST",
+          }).then(() => refreshTrades()).catch((error: unknown) => {
+            reportClientError("Immediate trade settlement failed", error);
           });
-          settlementRefreshErrorRef.current = true;
         }
+        for (const positionId of settlementRequestAtRef.current.keys()) {
+          if (!openPositionsRef.current.some((position) => position.id === positionId && position.status === "open")) {
+            settlementRequestAtRef.current.delete(positionId);
+          }
+        }
+      } catch (error: unknown) {
+        reportClientError("Trade settlement refresh failed", error);
       } finally {
         refreshing = false;
       }
@@ -1544,10 +1574,9 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     void pollSettledTrades();
     const timer = window.setInterval(() => void pollSettledTrades(), 1500);
     return () => {
-      active = false;
       window.clearInterval(timer);
     };
-  }, [authUserId, openPositions.length, pushToast, refreshTrades]);
+  }, [authUserId, openPositions.length, refreshTrades]);
 
   const sessionStats = useMemo(() => {
     const closed = positions.filter((p) => p.status !== "open");
@@ -1574,11 +1603,14 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [pushToast]);
 
   const resetDemoBalance = useCallback(() => {
-    pushToast({
-      title: "Demo accounts are disabled",
-      description: "A demo balance cannot be provisioned in the production account.",
-      variant: "info",
-    });
+    void backendRequest<{ demoBalance: number }>("/api/v1/trading/demo/reset", { method: "POST" })
+      .then((result) => {
+        setDemoBalance(result.demoBalance);
+        pushToast({ title: "Demo balance reset", description: "Your trial balance is back to $10,000.00.", variant: "success" });
+      })
+      .catch((error: unknown) => {
+        pushToast({ title: "Demo balance could not be reset", description: reportClientError("Demo balance reset failed", error, "Please try again shortly."), variant: "danger" });
+      });
   }, [pushToast]);
 
   const toggleTheme = useCallback(() => {
@@ -1668,7 +1700,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (error) {
           pushToast({
             title: "Notifications could not be updated",
-            description: error.message,
+            description: reportClientError("Notification could not be updated", error, "Please try again shortly."),
             variant: "danger",
           });
           return;
@@ -1698,7 +1730,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (error) {
           pushToast({
             title: "Message could not be sent",
-            description: error.message,
+            description: reportClientError("Support message could not be sent", error, "Please try again shortly."),
             variant: "danger",
           });
           return;
@@ -1761,7 +1793,6 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     latestTick,
     marketDataStatus,
     orderEntryEnabled,
-    orderEntryReason,
     minimumStake,
     maximumStake,
     tradeSubmitting,

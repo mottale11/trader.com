@@ -9,13 +9,14 @@ import {
   Smartphone,
   Wallet,
 } from "lucide-react";
-import { backendRequest, BackendApiError } from "../../lib/backendApi";
+import { backendRequest, BackendApiError, reportClientError } from "../../lib/backendApi";
 import { useTrading } from "../../context/TradingContext";
 import { MpesaLogo, UsdtLogo, VisaLogo } from "../ui/PaymentLogos";
 
 type DepositStatus =
   | "INITIATED"
   | "AWAITING_PAYMENT"
+  | "PROCESSING"
   | "VERIFYING"
   | "COMPLETED"
   | "FAILED"
@@ -25,6 +26,7 @@ type DepositStatus =
 
 interface Deposit {
   id: string;
+  environment: "sandbox" | "production" | null;
   amountKes: number;
   currency: "KES";
   phoneNumber: string | null;
@@ -36,7 +38,6 @@ interface Deposit {
   status: DepositStatus;
   providerFeeKes: number | null;
   creditedAt: string | null;
-  failureReason: string | null;
   createdAt: string;
 }
 
@@ -50,6 +51,7 @@ interface DepositData {
 
 interface DepositConfig {
   available: boolean;
+  environment: "sandbox" | "production" | null;
   minimumKes: number | null;
   maximumKes: number | null;
   walletBalanceKes: number;
@@ -64,7 +66,8 @@ const isFinalStatus = (status: DepositStatus) =>
 const statusLabel: Record<DepositStatus, string> = {
   INITIATED: "Starting payment",
   AWAITING_PAYMENT: "Awaiting M-Pesa payment",
-  VERIFYING: "Verifying with PayHero",
+  PROCESSING: "Confirming payment",
+  VERIFYING: "Verifying with Safaricom",
   COMPLETED: "Completed",
   FAILED: "Failed",
   CANCELLED: "Cancelled",
@@ -75,6 +78,7 @@ const statusLabel: Record<DepositStatus, string> = {
 const statusStyle: Record<DepositStatus, string> = {
   INITIATED: "text-[var(--warning)]",
   AWAITING_PAYMENT: "text-[var(--warning)]",
+  PROCESSING: "text-[var(--warning)]",
   VERIFYING: "text-[var(--warning)]",
   COMPLETED: "text-[var(--success)]",
   FAILED: "text-[var(--danger)]",
@@ -83,8 +87,8 @@ const statusStyle: Record<DepositStatus, string> = {
   RECONCILIATION_REQUIRED: "text-[var(--danger)]",
 };
 
-export const PayHeroDepositPage: React.FC = () => {
-  const { setActivePage, refreshTrades } = useTrading();
+export const MpesaDepositPage: React.FC = () => {
+  const { setActivePage, refreshTrades, setAccountType } = useTrading();
   const [config, setConfig] = useState<DepositConfig | null>(null);
   const [deposits, setDeposits] = useState<Deposit[]>([]);
   const [activeDeposit, setActiveDeposit] = useState<Deposit | null>(null);
@@ -98,23 +102,31 @@ export const PayHeroDepositPage: React.FC = () => {
   const activeDepositRef = useRef<Deposit | null>(null);
 
   const loadData = useCallback(async () => {
-    const [nextConfig, history] = await Promise.all([
-      backendRequest<DepositConfig>("/api/v1/deposits/config"),
-      backendRequest<DepositData>("/api/v1/deposits?limit=10"),
-    ]);
-    setConfig({
-      ...nextConfig,
-      walletBalanceKes: history.walletBalanceKes,
-      tradingBalanceUsd: history.tradingBalanceUsd,
-    });
-    setDeposits(history.deposits);
-    setActiveDeposit((current) => {
-      if (current) {
-        const refreshed = history.deposits.find((deposit) => deposit.id === current.id);
-        if (refreshed) return refreshed;
-      }
-      return history.deposits.find((deposit) => !isFinalStatus(deposit.status)) ?? null;
-    });
+    const nextConfig = await backendRequest<DepositConfig>("/api/payments/mpesa/config");
+    setConfig(nextConfig);
+    try {
+      const history = await backendRequest<DepositData>("/api/payments/mpesa/deposits?limit=10");
+      setConfig((current) => current ? {
+        ...current,
+        walletBalanceKes: history.walletBalanceKes,
+        tradingBalanceUsd: history.tradingBalanceUsd,
+      } : current);
+      setDeposits(history.deposits);
+      const currentEnvironmentDeposits = history.deposits.filter(
+        (deposit) => deposit.environment === null || deposit.environment === nextConfig.environment,
+      );
+      setActiveDeposit((current) => {
+        if (current) {
+          const refreshed = currentEnvironmentDeposits.find((deposit) => deposit.id === current.id);
+          if (refreshed) return refreshed;
+        }
+        return currentEnvironmentDeposits.find((deposit) => !isFinalStatus(deposit.status)) ?? null;
+      });
+    } catch (historyError: unknown) {
+      reportClientError("Deposit history could not be loaded", historyError);
+      setDeposits([]);
+      setError("Your deposit history is temporarily unavailable.");
+    }
   }, []);
 
   useEffect(() => {
@@ -122,7 +134,7 @@ export const PayHeroDepositPage: React.FC = () => {
     void loadData()
       .catch((loadError: unknown) => {
         if (active) {
-          setError(loadError instanceof Error ? loadError.message : "Deposit information could not be loaded.");
+          setError(reportClientError("Deposit information could not be loaded", loadError));
         }
       })
       .finally(() => {
@@ -146,7 +158,7 @@ export const PayHeroDepositPage: React.FC = () => {
     setCheckingStatus(true);
     try {
       const response = await backendRequest<{ deposit: Deposit }>(
-        `/api/v1/deposits/${encodeURIComponent(current.id)}`,
+        `/api/payments/mpesa/status/${encodeURIComponent(current.id)}`,
       );
       setActiveDeposit(response.deposit);
       setDeposits((previous) =>
@@ -155,7 +167,7 @@ export const PayHeroDepositPage: React.FC = () => {
         ),
       );
       if (response.deposit.status === "COMPLETED") {
-        const refreshed = await backendRequest<DepositData>("/api/v1/deposits?limit=10");
+        const refreshed = await backendRequest<DepositData>("/api/payments/mpesa/deposits?limit=10");
         setConfig((previous) =>
           previous ? {
             ...previous,
@@ -164,20 +176,22 @@ export const PayHeroDepositPage: React.FC = () => {
           } : previous,
         );
         setDeposits(refreshed.deposits);
+        await setAccountType("real");
         void refreshTrades();
       }
-    } catch {
-      setError("Could not refresh payment status. Your payment has not been declared successful.");
+    } catch (error) {
+      reportClientError("Payment status refresh failed", error);
+      setError("Payment confirmation is still being checked. Your balance updates after confirmation.");
     } finally {
       setCheckingStatus(false);
     }
-  }, []);
+  }, [refreshTrades, setAccountType]);
 
   useEffect(() => {
     if (
       !activeDeposit ||
       isFinalStatus(activeDeposit.status) ||
-      activeDeposit.status === "RECONCILIATION_REQUIRED"
+      (activeDeposit.status === "RECONCILIATION_REQUIRED" && !activeDeposit.checkoutRequestId)
     ) {
       return;
     }
@@ -187,13 +201,13 @@ export const PayHeroDepositPage: React.FC = () => {
       if (
         !current ||
         isFinalStatus(current.status) ||
-        current.status === "RECONCILIATION_REQUIRED"
+        (current.status === "RECONCILIATION_REQUIRED" && !current.checkoutRequestId)
       ) {
         return;
       }
       try {
         const response = await backendRequest<{ deposit: Deposit }>(
-          `/api/v1/deposits/${encodeURIComponent(current.id)}`,
+          `/api/payments/mpesa/status/${encodeURIComponent(current.id)}`,
         );
         if (!cancelled) {
           setActiveDeposit(response.deposit);
@@ -203,7 +217,7 @@ export const PayHeroDepositPage: React.FC = () => {
             ),
           );
           if (response.deposit.status === "COMPLETED") {
-            const refreshed = await backendRequest<DepositData>("/api/v1/deposits?limit=10");
+            const refreshed = await backendRequest<DepositData>("/api/payments/mpesa/deposits?limit=10");
             if (!cancelled) {
               setConfig((previous) =>
                 previous ? {
@@ -213,12 +227,14 @@ export const PayHeroDepositPage: React.FC = () => {
                 } : previous,
               );
               setDeposits(refreshed.deposits);
+              await setAccountType("real");
               void refreshTrades();
             }
           }
         }
-      } catch {
-        if (!cancelled) setError("Could not refresh payment status. Your payment has not been declared successful.");
+      } catch (error) {
+        reportClientError("Payment status polling failed", error);
+        if (!cancelled) setError("Payment confirmation is still being checked. Your balance updates after confirmation.");
       }
     };
     const timer = window.setInterval(() => void poll(), 5000);
@@ -226,7 +242,7 @@ export const PayHeroDepositPage: React.FC = () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [activeDeposit?.id, activeDeposit?.status]);
+  }, [activeDeposit?.id, activeDeposit?.status, refreshTrades, setAccountType]);
 
   const submitDeposit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -242,7 +258,7 @@ export const PayHeroDepositPage: React.FC = () => {
     idempotencyKey.current ||= crypto.randomUUID();
     try {
       const response = await backendRequest<{ deposit: Deposit; message?: string; error?: string }>(
-        "/api/v1/deposits/payhero/stk-push",
+        "/api/payments/mpesa/stk-push",
         {
           method: "POST",
           headers: { "Idempotency-Key": idempotencyKey.current },
@@ -254,19 +270,16 @@ export const PayHeroDepositPage: React.FC = () => {
         response.deposit,
         ...previous.filter((deposit) => deposit.id !== response.deposit.id),
       ]);
-      setError(response.error ?? null);
+      setError(response.error ? "Your payment request is being checked. Please wait before sending another request." : null);
     } catch (submitError: unknown) {
       if (
         submitError instanceof BackendApiError &&
-        [400, 409, 429].includes(submitError.status)
+        [400, 409, 429, 502, 503].includes(submitError.status)
       ) {
         idempotencyKey.current = null;
       }
-      setError(
-        submitError instanceof Error
-          ? submitError.message
-          : "The deposit request could not be completed.",
-      );
+      setError(reportClientError("M-Pesa deposit request failed", submitError));
+      void loadData().catch(() => {});
     } finally {
       setSubmitting(false);
     }
@@ -278,7 +291,7 @@ export const PayHeroDepositPage: React.FC = () => {
     try {
       await loadData();
     } catch (refreshError: unknown) {
-      setError(refreshError instanceof Error ? refreshError.message : "Deposit information could not be refreshed.");
+      setError(reportClientError("Deposit information refresh failed", refreshError));
     } finally {
       setLoading(false);
     }
@@ -308,9 +321,9 @@ export const PayHeroDepositPage: React.FC = () => {
             <div className="flex items-center gap-3">
               <MpesaLogo className="h-9 w-9 rounded-lg border border-[var(--border-main)]" />
               <div>
-                <h1 className="text-[22px] font-bold text-[var(--text-primary)]">M-Pesa Deposit · PayHero</h1>
+                <h1 className="text-[22px] font-bold text-[var(--text-primary)]">M-Pesa Deposit · Safaricom Daraja</h1>
                 <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
-                  Verified gross deposits convert at {config?.conversionRateKesPerUsd ?? 125} KES/USD. PayHero fees are recorded separately.
+                  Verified deposits convert at {config?.conversionRateKesPerUsd ?? 125} KES/USD into your existing USD trading balance.
                 </p>
               </div>
             </div>
@@ -358,7 +371,7 @@ export const PayHeroDepositPage: React.FC = () => {
 
         {!config?.available && (
           <div role="status" className="rounded-xl border border-[var(--warning)]/30 bg-[var(--warning)]/10 p-4 text-[13px] text-[var(--warning)]">
-            PayHero deposits are disabled until the database migration and server-side provider configuration are complete.
+            M-Pesa deposits are temporarily unavailable. Please try again shortly.
           </div>
         )}
 
@@ -442,7 +455,7 @@ export const PayHeroDepositPage: React.FC = () => {
             Send M-Pesa prompt
           </button>
           <p className="text-[11px] leading-5 text-[var(--text-muted)]">
-            Your wallet is credited only after PayHero status verification and an atomic ledger posting. Never share your M-Pesa PIN.
+              Your wallet is credited only after Safaricom callback details are matched and an STK Push Query confirms the payment. Never share your M-Pesa PIN.
           </p>
         </form>
 
@@ -470,12 +483,14 @@ export const PayHeroDepositPage: React.FC = () => {
                 </div>
                 <p className="mt-1 text-[12px] leading-5 text-[var(--text-secondary)]">
                   {activeDeposit.status === "AWAITING_PAYMENT"
-                    ? "Check your phone and enter your M-Pesa PIN. This request is pending; it is not yet a completed deposit."
+                    ? "STK Push sent. Please check your phone and enter your M-Pesa PIN. This request is pending; it is not yet a completed deposit."
                     : activeDeposit.status === "COMPLETED"
-                      ? `Verified and credited${activeDeposit.mpesaReceiptNumber ? ` · M-Pesa Receipt ${activeDeposit.mpesaReceiptNumber}` : ""}.`
+                      ? `Deposit received successfully. Your Traderprofx wallet has been credited${activeDeposit.mpesaReceiptNumber ? ` · M-Pesa receipt ${activeDeposit.mpesaReceiptNumber}` : ""}.`
                       : activeDeposit.status === "RECONCILIATION_REQUIRED"
                         ? "The payment could not be independently confirmed. No wallet credit was made. Do not retry this payment; contact support for reconciliation."
-                        : activeDeposit.failureReason || "Checking the provider status. Your wallet is not credited until verification completes."}
+                        : ["FAILED", "CANCELLED", "EXPIRED"].includes(activeDeposit.status)
+                          ? "This payment was not completed. Your wallet has not been credited. You can try again or contact support."
+                          : "Checking your payment status. Your wallet is not credited until verification completes."}
                 </p>
                 {(activeDeposit.providerReference || activeDeposit.externalReference) && (
                   <p className="mt-1 font-mono-num text-[11px] text-[var(--text-muted)]">
@@ -490,7 +505,7 @@ export const PayHeroDepositPage: React.FC = () => {
                     className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--gold-primary)] disabled:opacity-50"
                   >
                     <RefreshCw className={`h-3 w-3 ${checkingStatus ? "animate-spin" : ""}`} />
-                    {checkingStatus ? "Checking PayHero…" : "Check status now"}
+                    {checkingStatus ? "Checking Safaricom…" : "Check status now"}
                   </button>
                 )}
               </div>

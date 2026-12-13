@@ -4,6 +4,7 @@ import {
   normalizeActiveSymbols,
   normalizeProviderTick,
 } from "./derivMarketData";
+import { pickDerivSettlementTick } from "./derivHistoricalTicks";
 import { formatQuote } from "../services/marketEngine";
 
 test("configured precision determines the server settlement digit", () => {
@@ -75,4 +76,23 @@ test("tick normalization preserves provider precision and rejects malformed tick
     ),
     null,
   );
+});
+
+test("settlement tick selection prefers exact expiry epoch and falls back to first tick after expiry on 2s indices", () => {
+  const ticks = [
+    { symbol: "R_10", price: 100.1, epoch: 1_700_000_000 },
+    { symbol: "R_10", price: 100.2, epoch: 1_700_000_002 },
+    { symbol: "R_10", price: 100.3, epoch: 1_700_000_004 },
+  ];
+  assert.deepEqual(pickDerivSettlementTick(ticks, 1_700_000_002), {
+    symbol: "R_10",
+    price: 100.2,
+    epoch: 1_700_000_002,
+  });
+  assert.deepEqual(pickDerivSettlementTick(ticks, 1_700_000_003), {
+    symbol: "R_10",
+    price: 100.3,
+    epoch: 1_700_000_004,
+  });
+  assert.equal(pickDerivSettlementTick(ticks, 1_700_000_006), null);
 });

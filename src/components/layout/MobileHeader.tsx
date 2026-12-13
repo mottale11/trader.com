@@ -11,8 +11,8 @@ export const MobileHeader: React.FC = () => {
     accountType,
     setAccountType,
     realBalance,
+    demoBalance,
     currentBalance,
-    orderEntryEnabled,
     soundEnabled,
     toggleSound,
     unreadCount,
@@ -83,6 +83,21 @@ export const MobileHeader: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    setAccountType("demo");
+                    setBalDropdown(false);
+                  }}
+                  className={`mb-1 flex w-full items-center justify-between rounded-lg p-2.5 ${
+                    accountType === "demo"
+                      ? "border border-[var(--gold-border)] bg-[var(--gold-tint)]"
+                      : "hover:bg-[var(--bg-elevated)]"
+                  }`}
+                >
+                  <span className="text-[12px] font-semibold text-[var(--text-primary)]">Demo trial wallet</span>
+                  <span className="font-mono-num text-[12px] font-semibold text-[var(--text-primary)]">${demoBalance.toFixed(2)}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setAccountType("real");
                     setBalDropdown(false);
                   }}
@@ -93,7 +108,7 @@ export const MobileHeader: React.FC = () => {
                   }`}
                 >
                   <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                    Real USD · {orderEntryEnabled ? "Live" : "Paused"}
+                    Real USD · deposits and withdrawals
                   </span>
                   <span className="font-mono-num text-[12px] font-semibold text-[var(--text-primary)]">
                     ${realBalance.toFixed(2)}
