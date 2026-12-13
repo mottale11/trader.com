@@ -14,7 +14,6 @@ import { TradersHubPage } from "./components/pages/TradersHubPage";
 import { PayHeroDepositPage } from "./components/pages/PayHeroDepositPage";
 import { AdminDepositsPage } from "./components/pages/AdminDepositsPage";
 import { AdminMarketControlsPage } from "./components/pages/AdminMarketControlsPage";
-import { UnavailableFeaturePage } from "./components/pages/UnavailableFeaturePage";
 import { HistoryPage } from "./components/pages/HistoryPage";
 import { PositionsPage } from "./components/pages/PositionsPage";
 import { AIPage } from "./components/pages/AIPage";
@@ -28,6 +27,11 @@ import { LogoutModal } from "./components/ui/LogoutModal";
 import { AuthPage } from "./components/pages/AuthPage";
 import { TermsPage } from "./components/pages/TermsPage";
 import { PrivacyPage } from "./components/pages/PrivacyPage";
+import { AdminLoginPage } from "./components/pages/AdminLoginPage";
+import { AdminDashboard } from "./components/pages/AdminDashboard";
+import { AdminWithdrawalsPage } from "./components/pages/AdminWithdrawalsPage";
+import { WithdrawPage } from "./components/pages/WithdrawPage";
+import { requireSupabase } from "./lib/supabase";
 
 const AuthShell: React.FC = () => {
   const { isAuthenticated, authLoading } = useTrading();
@@ -112,7 +116,7 @@ const TerminalShell: React.FC = () => {
 
         {activePage === "hub" && <TradersHubPage />}
         {activePage === "deposit" && <PayHeroDepositPage />}
-        {activePage === "withdraw" && <UnavailableFeaturePage feature="Withdrawals" />}
+        {activePage === "withdraw" && <WithdrawPage />}
         {activePage === "history" && <HistoryPage />}
         {activePage === "positions" && <PositionsPage />}
         {activePage === "ai" && <AIPage />}
@@ -157,18 +161,10 @@ const AdminDepositsShell: React.FC = () => {
   }
 
   if (!isAuthenticated) {
-    return (
-      <AuthPage
-        mode="login"
-        onSuccess={() => window.location.assign("/admin/deposits")}
-        onModeChange={(mode) => {
-          window.location.assign(mode === "signup" ? "/signup" : "/login");
-        }}
-      />
-    );
+    return <AdminLoginPage />;
   }
 
-  return <AdminDepositsPage />;
+  return <AdminRoleGate><AdminDepositsPage /></AdminRoleGate>;
 };
 
 const AdminMarketControlsShell: React.FC = () => {
@@ -183,19 +179,55 @@ const AdminMarketControlsShell: React.FC = () => {
   }
 
   if (!isAuthenticated) {
-    return (
-      <AuthPage
-        mode="login"
-        onSuccess={() => window.location.assign("/admin/markets")}
-        onModeChange={(mode) => {
-          window.location.assign(mode === "signup" ? "/signup" : "/login");
-        }}
-      />
-    );
+    return <AdminLoginPage />;
   }
 
-  return <AdminMarketControlsPage />;
+  return <AdminRoleGate><AdminMarketControlsPage /></AdminRoleGate>;
 };
+
+const AdminRoleGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAuthenticated, authLoading } = useTrading();
+  const [accessState, setAccessState] = useState<"checking" | "allowed" | "denied">("checking");
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      setAccessState("denied");
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const client = requireSupabase();
+        const { data: { user } } = await client.auth.getUser();
+        if (!user) throw new Error("Missing authenticated user");
+        const { data, error } = await client.from("admin_users").select("user_id").eq("user_id", user.id).maybeSingle();
+        if (error || !data) throw new Error("Admin access required");
+        if (active) setAccessState("allowed");
+      } catch {
+        if (active) {
+          setAccessState("denied");
+          if (isAuthenticated) await requireSupabase().auth.signOut();
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, [authLoading, isAuthenticated]);
+
+  useEffect(() => {
+    if (!authLoading && accessState === "denied") window.location.replace("/admin/login");
+  }, [authLoading, accessState]);
+
+  if (authLoading || accessState !== "allowed") {
+    return <div className="grid min-h-screen place-items-center bg-[var(--bg-main)] text-[var(--text-secondary)]">Checking administrator access…</div>;
+  }
+  return <>{children}</>;
+};
+
+const AdminDashboardShell: React.FC = () => {
+  return <AdminRoleGate><AdminDashboard /></AdminRoleGate>;
+};
+const AdminWithdrawalsShell: React.FC = () => <AdminRoleGate><AdminWithdrawalsPage /></AdminRoleGate>;
 
 export default function App() {
   if (window.location.pathname === "/terms" || window.location.pathname === "/terms/") {
@@ -212,6 +244,12 @@ export default function App() {
   const isAdminMarketsRoute =
     window.location.pathname === "/admin/markets" ||
     window.location.pathname === "/admin/markets/";
+  const isAdminLoginRoute = window.location.pathname === "/admin/login" || window.location.pathname === "/admin/login/";
+  const isAdminDashboardRoute = window.location.pathname === "/admin" ||
+    window.location.pathname === "/admin/" ||
+    window.location.pathname === "/admin/dashboard" ||
+    window.location.pathname === "/admin/dashboard/";
+  const isAdminWithdrawalsRoute = window.location.pathname === "/admin/withdrawals" || window.location.pathname === "/admin/withdrawals/";
 
   const isAuthRoute =
     window.location.pathname === "/login" ||
@@ -221,7 +259,13 @@ export default function App() {
 
   return (
     <TradingProvider>
-      {isAdminDepositsRoute ? (
+      {isAdminLoginRoute ? (
+        <AdminLoginPage />
+      ) : isAdminDashboardRoute ? (
+        <AdminDashboardShell />
+      ) : isAdminWithdrawalsRoute ? (
+        <AdminWithdrawalsShell />
+      ) : isAdminDepositsRoute ? (
         <AdminDepositsShell />
       ) : isAdminMarketsRoute ? (
         <AdminMarketControlsShell />

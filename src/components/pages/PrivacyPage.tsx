@@ -1,12 +1,12 @@
 import React from "react";
 import { ArrowLeft, LockKeyhole } from "lucide-react";
-import { PalOptionLogo } from "../ui/PalOptionLogo";
+import { TraderprofxLogo } from "../ui/TraderprofxLogo";
 
 export const PrivacyPage: React.FC = () => (
   <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-primary)]">
     <header className="border-b border-[var(--border-main)] px-5 py-4 sm:px-8">
       <div className="mx-auto flex max-w-4xl items-center justify-between">
-        <PalOptionLogo size={36} showWordmark />
+        <TraderprofxLogo size={36} showWordmark />
         <a
           href="/"
           className="inline-flex items-center gap-2 text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--gold-primary)]"

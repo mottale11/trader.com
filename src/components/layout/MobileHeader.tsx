@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Bell, ChevronDown, Menu, Volume2, VolumeX } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
-import { PalOptionLogo } from "../ui/PalOptionLogo";
+import { TraderprofxLogo } from "../ui/TraderprofxLogo";
 
 export const MobileHeader: React.FC = () => {
   const {
@@ -42,10 +42,10 @@ export const MobileHeader: React.FC = () => {
             setActivePage("trade");
             setMobileTab("trade");
           }}
-          aria-label="PalOption Home"
+          aria-label="Traderprofx Home"
           className="shrink-0"
         >
-          <PalOptionLogo size={28} />
+          <TraderprofxLogo size={28} />
         </button>
 
         {/* Account Balance Dropdown */}

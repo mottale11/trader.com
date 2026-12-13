@@ -94,7 +94,7 @@ export const ChatPage: React.FC = () => {
               type="text"
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Write a message to PalOption Desk..."
+              placeholder="Write a message to Traderprofx Desk..."
               className="flex-1 h-10 px-3.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-main)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--gold-primary)]"
             />
             <button

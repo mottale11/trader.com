@@ -22,7 +22,7 @@ export const TradersHubPage: React.FC = () => {
   } = useTrading();
 
   const launchPlatform = () => {
-    setPlatformMode("PalOption Trader");
+    setPlatformMode("Traderprofx Trader");
     setActivePage("trade");
     setMobileTab("trade");
   };
@@ -126,7 +126,7 @@ export const TradersHubPage: React.FC = () => {
                     </div>
                     <span className="font-mono-num text-[11px] font-bold text-[var(--text-muted)]">TO</span>
                   </div>
-                  <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">PalOption Trader</h3>
+                  <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">Traderprofx Trader</h3>
                   <p className="text-[12px] text-[var(--text-secondary)] mt-1">
                     High-speed synthetic tick chart with digit analytics and manual contract execution.
                   </p>

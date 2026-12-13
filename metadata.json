@@ -1,6 +1,7 @@
 {
-  "name": "PalOption",
-  "description": "PalOption Midnight Gold financial trading terminal for synthetic volatility indices, digit contracts, portfolio management, and AI market analytics.",
+  "name": "Traderprofx",
+  "description": "Traderprofx financial trading platform for synthetic volatility indices, digit contracts, portfolio management, and AI market analytics.",
+  "url": "https://www.traderprofx.site",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

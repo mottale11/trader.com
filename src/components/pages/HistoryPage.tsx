@@ -17,7 +17,7 @@ export const HistoryPage: React.FC = () => {
   const cashierTransactions = useMemo(
     () =>
       transactions.filter(
-        (t) => t.type === "deposit" || t.type === "withdrawal"
+        (t) => t.type === "deposit" || t.type === "withdrawal" || t.type === "withdrawal_refund"
       ),
     [transactions]
   );
@@ -25,7 +25,7 @@ export const HistoryPage: React.FC = () => {
   const filteredTx = useMemo(() => {
     const q = search.trim().toLowerCase();
     return cashierTransactions.filter((t) => {
-      if (txTypeFilter !== "all" && t.type !== txTypeFilter) return false;
+      if (txTypeFilter !== "all" && t.type !== txTypeFilter && !(txTypeFilter === "withdrawal" && t.type === "withdrawal_refund")) return false;
       if (!q) return true;
       return (
         t.id.toLowerCase().includes(q) ||
@@ -47,7 +47,9 @@ export const HistoryPage: React.FC = () => {
         depositCount += 1;
       } else if (tx.type === "withdrawal") {
         withdrawn += Math.abs(tx.amount);
-        withdrawalCount += 1;
+        if (tx.status !== "failed") withdrawalCount += 1;
+      } else if (tx.type === "withdrawal_refund") {
+        withdrawn -= Math.abs(tx.amount);
       }
     }
     return { deposited, withdrawn, depositCount, withdrawalCount };
@@ -65,7 +67,7 @@ export const HistoryPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "paloption-deposits-withdrawals.csv";
+    a.download = "traderprofx-deposits-withdrawals.csv";
     a.click();
     URL.revokeObjectURL(url);
     pushToast({
@@ -92,7 +94,7 @@ export const HistoryPage: React.FC = () => {
               Transaction History
             </h1>
             <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
-              Records of deposits and withdrawals across your PalOption wallets.
+              Records of deposits and withdrawals across your Traderprofx wallets.
             </p>
           </div>
 
@@ -211,7 +213,8 @@ export const HistoryPage: React.FC = () => {
                   </tr>
                 ) : (
                   filteredTx.map((tx) => {
-                    const isDeposit = tx.type === "deposit";
+                    const isDeposit = tx.type === "deposit" || tx.type === "withdrawal_refund";
+                    const isRefund = tx.type === "withdrawal_refund";
                     return (
                       <tr key={tx.id} className="hover:bg-[var(--bg-elevated)]/35">
                         <td className="py-3 px-4 font-mono-num text-[var(--text-secondary)] whitespace-nowrap">
@@ -228,7 +231,7 @@ export const HistoryPage: React.FC = () => {
                             ) : (
                               <ArrowUpRight className="w-3.5 h-3.5" />
                             )}
-                            {isDeposit ? "Deposit" : "Withdrawal"}
+                            {isRefund ? "Withdrawal refund" : isDeposit ? "Deposit" : "Withdrawal"}
                           </span>
                         </td>
                         <td className="py-3 px-4">

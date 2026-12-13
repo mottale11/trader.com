@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
 import { AppPage, LanguageCode } from "../../types/trading";
-import { PalOptionLogo } from "../ui/PalOptionLogo";
+import { TraderprofxLogo } from "../ui/TraderprofxLogo";
 
 interface MobileDrawerProps {
   onRequestLogout: () => void;
@@ -156,7 +156,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ onRequestLogout }) =
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60"
               }`}
             >
-              <PalOptionLogo size={24} />
+              <TraderprofxLogo size={24} />
               <span className="text-[14px] font-medium">Overview</span>
             </button>
 
@@ -169,8 +169,8 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ onRequestLogout }) =
                   : "text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60"
               }`}
             >
-              <PalOptionLogo size={24} />
-              <span className="text-[14px] font-medium">PalOption Terminal</span>
+              <TraderprofxLogo size={24} />
+              <span className="text-[14px] font-medium">Traderprofx Terminal</span>
             </button>
 
             <button

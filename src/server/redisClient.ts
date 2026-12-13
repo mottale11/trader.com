@@ -20,7 +20,7 @@ export interface RedisTickPayload {
   workerId: string;
 }
 
-const DEFAULT_PREFIX = "paloption:";
+const DEFAULT_PREFIX = "traderprofx:";
 
 let commandClient: Redis | null = null;
 let subscriberClient: Redis | null = null;

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { ArrowRight, Check, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck, User } from "lucide-react";
-import { PalOptionLogo } from "../ui/PalOptionLogo";
+import { TraderprofxLogo } from "../ui/TraderprofxLogo";
 import { requireSupabase, supabase } from "../../lib/supabase";
 
 type AuthMode = "login" | "signup";
@@ -117,7 +117,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onSuccess, onModeChang
       <main className="order-2 flex min-h-screen flex-col px-5 py-5 sm:px-8 lg:px-12 xl:px-16">
         <div className="flex h-12 items-center justify-between">
           <button type="button" onClick={() => onModeChange("login")} aria-label="Go to login" className="rounded-lg">
-            <PalOptionLogo size={36} showWordmark />
+            <TraderprofxLogo size={36} showWordmark />
           </button>
           <button type="button" onClick={() => admin ? window.location.assign("/") : onModeChange(isSignup ? "login" : "signup")} className="text-[12px] font-semibold text-[var(--text-secondary)] hover:text-[var(--gold-primary)]">
             {admin ? "Return to terminal" : isSignup ? "Sign in" : "Create account"}
@@ -137,8 +137,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onSuccess, onModeChang
               {admin
                 ? "This development-only sign-in does not provide production authentication or authorization."
                 : isSignup
-                ? "Set up your PalOption profile to explore the trading terminal."
-                : "Sign in to continue to your PalOption trading workspace."}
+                ? "Set up your Traderprofx profile to explore the trading terminal."
+                : "Sign in to continue to your Traderprofx trading workspace."}
             </p>
           </div>
 
@@ -284,7 +284,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onSuccess, onModeChang
           </form>
 
           {!admin && <p className="mt-6 text-center text-[12px] text-[var(--text-secondary)]">
-            {isSignup ? "Already have an account?" : "New to PalOption?"}{" "}
+            {isSignup ? "Already have an account?" : "New to Traderprofx?"}{" "}
             <button type="button" onClick={() => onModeChange(isSignup ? "login" : "signup")} className="font-bold text-[var(--gold-primary)] hover:text-[var(--gold-hover)]">
               {isSignup ? "Sign in" : "Create account"}
             </button>
@@ -297,10 +297,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onSuccess, onModeChang
         <div className="absolute bottom-[-220px] left-[-180px] h-[520px] w-[520px] rounded-full border border-[var(--border-main)]" />
 
         <div className="relative ml-auto rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-4 py-3 text-right">
-          <div className="text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Platform status</div>
+          <div className="text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">Traderprofx services</div>
           <div className="mt-1 flex items-center justify-end gap-2 text-[12px] font-semibold">
-            <span className="h-2 w-2 rounded-full bg-[var(--warning)]" />
-            Provider integrations pending
+            <span className="h-2 w-2 rounded-full bg-[var(--success)]" />
+            Trading and M-Pesa enabled
           </div>
         </div>
 
@@ -311,17 +311,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onSuccess, onModeChang
           {isSignup ? (
             <>
               <h2 className="text-[clamp(2rem,3.5vw,3.5rem)] font-bold leading-[1.12] tracking-tight">
-                Create a secure PalOption account
+                Create a secure Traderprofx account
               </h2>
               <p className="mt-5 max-w-[520px] text-[15px] leading-7 text-[var(--text-secondary)]">
-                Manage your profile and preferences in one place. Trading and funding will be enabled after verified providers are connected.
+                Manage your profile and preferences, trade with live market data, fund by M-Pesa, and request manual M-Pesa withdrawals.
               </p>
               <ul className="mt-7 space-y-4">
                 {[
                   "Secure email and password authentication",
                   "Profile and preferences synced to your account",
                   "Private account data protected by row-level security",
-                  "No deposits or trades submitted while providers are pending",
+                  "Live market data and server-settled trades",
+                  "M-Pesa deposits through PayHero STK Push",
+                  "Manual M-Pesa withdrawals reviewed by an admin",
                 ].map((benefit) => (
                   <li key={benefit} className="flex items-center gap-3 text-[13px] font-semibold text-[var(--text-primary)]">
                     <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-[var(--gold-border)] bg-[var(--gold-tint)]">
@@ -338,13 +340,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, onSuccess, onModeChang
                 Your trading workspace, securely
               </h2>
               <p className="mt-5 max-w-[520px] text-[15px] leading-7 text-[var(--text-secondary)]">
-                Sign in to manage your PalOption profile and preferences. Live market data and order execution are not yet connected.
+                Sign in to manage your Traderprofx profile, trade with live market data, and use M-Pesa deposits and manual withdrawals.
               </p>
               <div className="mt-8 grid grid-cols-3 gap-3">
                 {[
-                  ["Secure", "Auth"],
-                  ["Pending", "Market feed"],
-                  ["Disabled", "Funding"],
+                  ["Secure", "Account access"],
+                  ["Live", "Market data"],
+                  ["M-Pesa", "Cashier"],
                 ].map(([value, label]) => (
                   <div key={label} className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
                     <div className="text-[22px] font-bold text-[var(--gold-primary)]">{value}</div>

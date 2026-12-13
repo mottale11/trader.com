@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
 import { AppPage } from "../../types/trading";
-import { PalOptionLogo } from "../ui/PalOptionLogo";
+import { TraderprofxLogo } from "../ui/TraderprofxLogo";
 
 interface HeaderProps {
   onRequestLogout?: () => void;
@@ -87,10 +87,10 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
         <button
           type="button"
           onClick={() => setActivePage("trade")}
-          aria-label="PalOption Trading Terminal"
+          aria-label="Traderprofx Trading Terminal"
           className="flex items-center gap-2 pr-2 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--gold-primary)]"
         >
-          <PalOptionLogo size={32} />
+          <TraderprofxLogo size={32} />
         </button>
 
         <nav className="flex items-center gap-0.5 lg:gap-1" aria-label="Primary navigation">
@@ -122,7 +122,7 @@ export const Header: React.FC<HeaderProps> = ({ onRequestLogout }) => {
           })}
         </nav>
 
-        {/* Only the PalOption Trader platform is available. */}
+        {/* Only the Traderprofx Trader platform is available. */}
         <div className={`ml-1 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-[13px] font-medium whitespace-nowrap shrink-0 ${
           activePage === "trade"
             ? "bg-[var(--bg-card)] border-[var(--border-main)] text-[var(--text-primary)]"

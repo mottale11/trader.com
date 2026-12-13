@@ -1,6 +1,6 @@
 import React from "react";
 
-export const PalOptionLogo: React.FC<{ size?: number; showWordmark?: boolean }> = ({
+export const TraderprofxLogo: React.FC<{ size?: number; showWordmark?: boolean }> = ({
   size = 32,
   showWordmark = false,
 }) => {
@@ -35,7 +35,7 @@ export const PalOptionLogo: React.FC<{ size?: number; showWordmark?: boolean }> 
       </div>
       {showWordmark && (
         <span className="text-[16px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
-          PalOption
+          Traderprofx
         </span>
       )}
     </div>

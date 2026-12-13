@@ -31,7 +31,7 @@ export const LogoutModal: React.FC<LogoutModalProps> = ({
               id="logout-modal-title"
               className="text-[16px] font-semibold text-[var(--text-primary)]"
             >
-              Log out of PalOption
+              Log out of Traderprofx
             </h2>
           </div>
           <button

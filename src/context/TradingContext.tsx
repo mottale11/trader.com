@@ -189,8 +189,6 @@ interface TradingContextValue {
   realBalance: number;
   currentBalance: number;
   resetDemoBalance: () => void;
-  depositFunds: (amount: number, method: string, account: AccountType) => void;
-  withdrawFunds: (amount: number, method: string, destination: string) => { ok: boolean; error?: string };
 
   // Market & Chart
   instruments: Instrument[];
@@ -278,10 +276,17 @@ function createUniqueId(prefix: string): string {
   return `${prefix}-${Date.now().toString().slice(-6)}-${uniqueSeq}`;
 }
 
-function loadSaved<T>(key: string, fallback: T): T {
+function loadSaved<T>(key: string, fallback: T, legacyKey?: string): T {
   if (typeof window === "undefined") return fallback;
   try {
-    const raw = window.localStorage.getItem(key);
+    let raw = window.localStorage.getItem(key);
+    if (raw === null && legacyKey) {
+      raw = window.localStorage.getItem(legacyKey);
+      if (raw !== null) {
+        window.localStorage.setItem(key, raw);
+        window.localStorage.removeItem(legacyKey);
+      }
+    }
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
@@ -295,13 +300,13 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [chatOpen, setChatOpen] = useState(false);
 
   const [theme, setThemeState] = useState<ThemeMode>(() =>
-    loadSaved<ThemeMode>("paloption_theme", "dark")
+    loadSaved<ThemeMode>("traderprofx_theme", "dark", "paloption_theme")
   );
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() =>
-    loadSaved<boolean>("paloption_sound", true)
+    loadSaved<boolean>("traderprofx_sound", true, "paloption_sound")
   );
   const [language, setLanguage] = useState<LanguageCode>(() =>
-    loadSaved<LanguageCode>("paloption_lang", "EN")
+    loadSaved<LanguageCode>("traderprofx_lang", "EN", "paloption_lang")
   );
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
@@ -312,7 +317,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [accountType, setAccountType] = useState<AccountType>(() =>
     "real"
   );
-  const [platformMode, setPlatformMode] = useState<PlatformMode>("PalOption Trader");
+  const [platformMode, setPlatformMode] = useState<PlatformMode>("Traderprofx Trader");
   const [demoBalance, setDemoBalance] = useState<number>(0);
   const [realBalance, setRealBalance] = useState<number>(0);
 
@@ -467,7 +472,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       root.classList.remove("dark");
     }
     try {
-      window.localStorage.setItem("paloption_theme", JSON.stringify(theme));
+      window.localStorage.setItem("traderprofx_theme", JSON.stringify(theme));
     } catch {
       // ignore
     }
@@ -475,8 +480,8 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   useEffect(() => {
     try {
-      window.localStorage.setItem("paloption_sound", JSON.stringify(soundEnabled));
-      window.localStorage.setItem("paloption_lang", JSON.stringify(language));
+      window.localStorage.setItem("traderprofx_sound", JSON.stringify(soundEnabled));
+      window.localStorage.setItem("traderprofx_lang", JSON.stringify(language));
     } catch {
       // ignore storage quota errors
     }
@@ -668,7 +673,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setChatMessages((messagesResult.data ?? []).map((row): ChatMessage => ({
         id: row.id,
         sender: row.sender,
-        author: row.sender === "support" ? "PalOption Support" : profileName,
+        author: row.sender === "support" ? "Traderprofx Support" : profileName,
         text: row.message,
         timestamp: new Date(row.created_at).getTime(),
       })));
@@ -1576,24 +1581,6 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   }, [pushToast]);
 
-  const depositFunds = useCallback(
-    (amount: number, method: string, targetAccount: AccountType) => {
-      pushToast({
-        title: "Deposits are unavailable",
-        description: "No payment provider is configured; no funds have been received.",
-        variant: "danger",
-      });
-    },
-    [pushToast]
-  );
-
-  const withdrawFunds = useCallback(
-    (amount: number, method: string, destination: string) => {
-      return { ok: false, error: "Withdrawals are unavailable until a verified payment provider is configured." };
-    },
-    []
-  );
-
   const toggleTheme = useCallback(() => {
     setThemeState((t) => (t === "dark" ? "light" : "dark"));
   }, []);
@@ -1766,8 +1753,6 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     realBalance,
     currentBalance,
     resetDemoBalance,
-    depositFunds,
-    withdrawFunds,
     instruments,
     selectedInstrument,
     selectInstrument,

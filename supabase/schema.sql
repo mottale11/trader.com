@@ -1,4 +1,4 @@
--- PalOption Supabase schema
+-- Traderprofx Supabase schema
 -- Run in the Supabase SQL Editor on a new project.
 -- Trading balances and financial records are read-only to browser clients.
 -- Use trusted server-side code or audited RPCs for balance/trade/payment writes.
@@ -34,8 +34,8 @@ create table public.user_settings (
   sound_enabled boolean not null default true,
   language text not null default 'EN' check (language in ('EN', 'FR', 'ES', 'DE')),
   selected_account text not null default 'real' check (selected_account in ('demo', 'real')),
-  platform_mode text not null default 'PalOption Trader'
-    check (platform_mode = 'PalOption Trader'),
+  platform_mode text not null default 'Traderprofx Trader'
+    check (platform_mode = 'Traderprofx Trader'),
   chart_style text not null default 'area' check (chart_style in ('area', 'line', 'candle')),
   timeframe text not null default '1m' check (timeframe in ('1T', '1m', '5m', '15m', '1h')),
   indicators jsonb not null default '{"sma14":false,"ema9":false,"bollinger":false}'::jsonb,
@@ -101,7 +101,7 @@ create table public.account_transactions (
   account_id uuid not null,
   position_id uuid references public.trade_positions (id) on delete set null,
   transaction_type text not null check (
-    transaction_type in ('trade_stake', 'trade_payout', 'deposit', 'withdrawal', 'demo_reset')
+    transaction_type in ('trade_stake', 'trade_payout', 'deposit', 'withdrawal', 'withdrawal_refund', 'demo_reset')
   ),
   amount numeric(18, 2) not null,
   balance_after numeric(18, 2) not null check (balance_after >= 0),

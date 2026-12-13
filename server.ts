@@ -97,7 +97,7 @@ app.post("/api/ai/analyze", async (req, res) => {
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         systemInstruction:
-          "You are PalOption Quantitative Desk Analyst. Provide concise, objective, data-grounded insights about synthetic volatility indices, digit distribution frequencies, contract mechanics (Even/Odd, Match/Differ, Over/Under), and risk management (Target Profit, Stop Loss, Martingale Multiplier). Never guarantee profits, never invent unprovided prices, and keep answers crisp, structured, and under 220 words.",
+          "You are Traderprofx Quantitative Desk Analyst. Provide concise, objective, data-grounded insights about synthetic volatility indices, digit distribution frequencies, contract mechanics (Even/Odd, Match/Differ, Over/Under), and risk management (Target Profit, Stop Loss, Martingale Multiplier). Never guarantee profits, never invent unprovided prices, and keep answers crisp, structured, and under 220 words.",
       },
     });
 
@@ -127,7 +127,7 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, "0.0.0.0", () => {
-    console.log(`PalOption server listening on port ${PORT}`);
+    console.log(`Traderprofx server listening on port ${PORT}`);
     startPayHeroReconciler();
     marketData.start();
     if (process.env.SETTLEMENT_WORKER_MODE?.trim().toLowerCase() !== "external") {

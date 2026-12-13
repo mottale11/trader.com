@@ -140,7 +140,8 @@ function errorMessageForUser(rawMessage: string): string {
 
 router.use("/api/v1/trading", requireAuth);
 router.use("/api/v1/trades", requireAuth);
-router.use("/api/v1/admin/markets", requireAuth);
+router.use("/api/v1/withdrawals", requireAuth);
+router.use("/api/v1/admin", requireAuth);
 
 router.get("/api/v1/trading/status", async (_req, res) => {
   const db = getAdminClient();
@@ -162,9 +163,13 @@ router.get("/api/v1/trading/status", async (_req, res) => {
       .eq("singleton", true)
       .maybeSingle(),
   ]);
-  if (settingsResult.error || workerResult.error || !settingsResult.data) {
+  if (settingsResult.error || workerResult.error) {
     console.error("Trading readiness lookup failed", settingsResult.error ?? workerResult.error);
-    sendError(res, 503, "Trading readiness could not be verified.");
+    sendError(res, 503, "Trading controls could not be read. Verify the trading migrations and server Supabase credentials.");
+    return;
+  }
+  if (!settingsResult.data) {
+    sendError(res, 503, "Trading controls are missing. Apply the Supabase schema and trading migrations.");
     return;
   }
   const { data: freshTicks, error: tickError } = await db
@@ -177,7 +182,7 @@ router.get("/api/v1/trading/status", async (_req, res) => {
     .limit(5);
   if (tickError) {
     console.error("Trading feed readiness lookup failed", tickError.message);
-    sendError(res, 503, "Trading readiness could not be verified.");
+    sendError(res, 503, "Live market feed status could not be read. Verify the trading migrations and server Supabase credentials.");
     return;
   }
   const workerReady = Boolean(
@@ -420,6 +425,229 @@ router.post("/api/v1/trades", async (req, res) => {
     return;
   }
   res.status(201).json(data);
+});
+
+router.get("/api/v1/withdrawals", async (req, res) => {
+  const db = getAdminClient();
+  if (!db) {
+    sendError(res, 503, "Withdrawal service is not configured.");
+    return;
+  }
+  const { data, error } = await db.from("withdrawal_requests")
+    .select("id,amount_usd,mpesa_phone,status,admin_note,created_at,reviewed_at")
+    .eq("user_id", currentUser(req).id)
+    .order("created_at", { ascending: false })
+    .limit(20);
+  if (error) {
+    console.error("Withdrawal request lookup failed", error.code);
+    sendError(res, 503, "Withdrawal requests could not be loaded. Apply the manual M-Pesa withdrawal migration.");
+    return;
+  }
+  res.json({ requests: data ?? [] });
+});
+
+router.post("/api/v1/withdrawals", async (req, res) => {
+  const db = getAdminClient();
+  const body: unknown = req.body;
+  if (!db || !isRecord(body)) {
+    sendError(res, 400, "A valid withdrawal request is required.");
+    return;
+  }
+  const idempotencyKey = req.header("Idempotency-Key") || "";
+  const amount = typeof body.amount === "number" ? body.amount : Number(body.amount);
+  const phone = typeof body.phoneNumber === "string"
+    ? body.phoneNumber.replace(/[\s()-]/g, "").replace(/^0/, "254").replace(/^\+/, "")
+    : "";
+  if (!/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey) ||
+      !Number.isFinite(amount) || amount < 5 || amount > 25000 ||
+      Math.round(amount * 100) !== amount * 100 || !/^254[17][0-9]{8}$/.test(phone)) {
+    sendError(res, 400, "Enter a withdrawal amount from $5 to $25,000 and a valid Kenyan M-Pesa number.");
+    return;
+  }
+
+  const { data, error } = await db.rpc("create_mpesa_withdrawal_request", {
+    p_user_id: currentUser(req).id,
+    p_idempotency_key: idempotencyKey,
+    p_amount_usd: amount.toFixed(2),
+    p_mpesa_phone: phone,
+  });
+  if (error) {
+    console.error("M-Pesa withdrawal request rejected", error.code);
+    if (error.message.includes("INSUFFICIENT_BALANCE")) {
+      sendError(res, 409, "Insufficient available real balance.");
+      return;
+    }
+    if (error.message.includes("TRADING_ACCOUNT_NOT_FOUND")) {
+      sendError(res, 409, "A real USD trading account was not found.");
+      return;
+    }
+    if (error.message.includes("IDEMPOTENCY_CONFLICT")) {
+      sendError(res, 409, "This request key was already used with different withdrawal details.");
+      return;
+    }
+    sendError(res, 503, "Withdrawal request could not be saved. Verify the manual M-Pesa withdrawal migration.");
+    return;
+  }
+  res.status(201).json({ request: data, estimatedKes: Math.round(Number(data.amount_usd) * 125) });
+});
+
+router.get("/api/v1/admin/withdrawals", async (req, res) => {
+  if (!requireFinanceAdmin(req, res)) return;
+  const db = getAdminClient();
+  if (!db) {
+    sendError(res, 503, "Admin data service is not configured.");
+    return;
+  }
+  const status = typeof req.query.status === "string" ? req.query.status : "";
+  if (status && !["pending", "paid", "rejected"].includes(status)) {
+    sendError(res, 400, "Unsupported withdrawal status filter.");
+    return;
+  }
+  let query = db.from("withdrawal_requests")
+    .select("id,user_id,account_id,transaction_id,amount_usd,mpesa_phone,status,admin_note,reviewed_by,reviewed_at,created_at")
+    .order("created_at", { ascending: false })
+    .limit(100);
+  if (status) query = query.eq("status", status);
+  const { data, error } = await query;
+  if (error) {
+    console.error("Admin withdrawal listing failed", error.code);
+    sendError(res, 503, "Withdrawal requests could not be loaded. Apply the manual M-Pesa withdrawal migration.");
+    return;
+  }
+  const userIds = [...new Set((data ?? []).map((row) => row.user_id))];
+  const { data: profiles, error: profilesError } = userIds.length
+    ? await db.from("profiles").select("id,display_name,country").in("id", userIds)
+    : { data: [], error: null };
+  if (profilesError) {
+    sendError(res, 503, "Withdrawal account details could not be loaded.");
+    return;
+  }
+  const profileMap = new Map((profiles ?? []).map((profile) => [profile.id, profile]));
+  res.json({
+    requests: (data ?? []).map((request) => ({
+      ...request,
+      estimated_kes: Math.round(Number(request.amount_usd) * 125),
+      profile: profileMap.get(request.user_id) ?? null,
+    })),
+  });
+});
+
+router.post("/api/v1/admin/withdrawals/:requestId/review", async (req, res) => {
+  if (!requireFinanceAdmin(req, res)) return;
+  const db = getAdminClient();
+  const body: unknown = req.body;
+  if (!db || !isRecord(body) || !/^[0-9a-f-]{36}$/i.test(req.params.requestId) ||
+      !["paid", "rejected"].includes(String(body.action)) ||
+      (body.note !== undefined && typeof body.note !== "string") ||
+      (typeof body.note === "string" && body.note.length > 1000)) {
+    sendError(res, 400, "A valid withdrawal review action is required.");
+    return;
+  }
+  const { data, error } = await db.rpc("resolve_mpesa_withdrawal_request", {
+    p_actor_user_id: currentUser(req).id,
+    p_request_id: req.params.requestId,
+    p_action: body.action,
+    p_note: typeof body.note === "string" ? body.note.trim() : "",
+  });
+  if (error) {
+    console.error("Withdrawal review failed", error.code);
+    if (error.message.includes("WITHDRAWAL_NOT_FOUND")) {
+      sendError(res, 404, "Withdrawal request not found.");
+      return;
+    }
+    if (error.message.includes("WITHDRAWAL_ALREADY_REVIEWED")) {
+      sendError(res, 409, "This withdrawal request has already been reviewed.");
+      return;
+    }
+    sendError(res, 503, "Withdrawal review could not be saved.");
+    return;
+  }
+  res.json({ request: data, message: body.action === "paid" ? "Marked paid after manual M-Pesa transfer." : "Request rejected and reserved balance returned." });
+});
+
+router.get("/api/v1/admin/overview", async (req, res) => {
+  if (!requireFinanceAdmin(req, res)) return;
+  const db = getAdminClient();
+  if (!db) {
+    sendError(res, 503, "Admin data service is not configured.");
+    return;
+  }
+
+  const monthStart = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const todayStart = new Date();
+  todayStart.setUTCHours(0, 0, 0, 0);
+  const [
+    usersCount,
+    accountRows,
+    recentUsers,
+    recentTrades,
+    monthTrades,
+    openPositions,
+    todayTradesCount,
+    deposits,
+    pendingWithdrawals,
+    settings,
+    worker,
+    ticks,
+  ] = await Promise.all([
+    db.from("profiles").select("id", { count: "exact", head: true }),
+    db.from("trading_accounts").select("balance").eq("account_type", "real").eq("currency", "USD").limit(10000),
+    db.from("profiles").select("id,display_name,country,created_at").order("created_at", { ascending: false }).limit(8),
+    db.from("trade_positions").select("id,user_id,instrument_symbol,contract_category,direction,stake,payout,status,created_at").order("created_at", { ascending: false }).limit(8),
+    db.from("trade_positions").select("stake,status,created_at").gte("created_at", monthStart).limit(10000),
+    db.from("trade_positions").select("id", { count: "exact", head: true }).eq("status", "open"),
+    db.from("trade_positions").select("id", { count: "exact", head: true }).gte("created_at", todayStart.toISOString()),
+    db.from("payhero_deposits").select("amount_kes,internal_status,created_at").gte("created_at", monthStart).limit(10000),
+    db.from("withdrawal_requests").select("id", { count: "exact", head: true }).eq("status", "pending"),
+    db.from("market_runtime_settings").select("market_data_enabled,orders_enabled,tick_stale_threshold_ms,minimum_stake,maximum_stake").eq("singleton", true).maybeSingle(),
+    db.from("market_worker_lease").select("owner_id,expires_at,heartbeat_at").eq("singleton", true).maybeSingle(),
+    db.from("market_latest_ticks").select("symbol,worker_id,received_at"),
+  ]);
+
+  const failure = usersCount.error ?? accountRows.error ?? recentUsers.error ?? recentTrades.error ??
+    monthTrades.error ?? openPositions.error ?? todayTradesCount.error ?? deposits.error ?? pendingWithdrawals.error ?? settings.error ?? worker.error ?? ticks.error;
+  if (failure || !settings.data) {
+    console.error("Admin overview query failed", failure?.code ?? "missing_runtime_settings");
+    sendError(res, 503, "Admin database data could not be loaded. Verify the Supabase schema migrations.");
+    return;
+  }
+
+  const workerReady = Boolean(worker.data?.expires_at && Date.parse(worker.data.expires_at) > Date.now());
+  const freshTickCount = (ticks.data ?? []).filter((tick) =>
+    worker.data?.owner_id === tick.worker_id &&
+    Date.parse(tick.received_at) >= Date.now() - settings.data!.tick_stale_threshold_ms,
+  ).length;
+  const tradingReady = Boolean(settings.data.market_data_enabled && settings.data.orders_enabled && workerReady && freshTickCount > 0);
+  const tradeRows = monthTrades.data ?? [];
+  const depositRows = deposits.data ?? [];
+  const realBalanceUsd = (accountRows.data ?? []).reduce((sum, account) => sum + Number(account.balance || 0), 0);
+  const completedDepositsKes = depositRows
+    .filter((deposit) => deposit.internal_status === "COMPLETED")
+    .reduce((sum, deposit) => sum + Number(deposit.amount_kes || 0), 0);
+
+  res.json({
+    generatedAt: new Date().toISOString(),
+    usersCount: usersCount.count ?? 0,
+    realBalanceUsd,
+    openPositionsCount: openPositions.count ?? 0,
+    tradesTodayCount: todayTradesCount.count ?? 0,
+    tradingVolume30dUsd: tradeRows.reduce((sum, trade) => sum + Number(trade.stake || 0), 0),
+    settledWins30d: tradeRows.filter((trade) => trade.status === "won").length,
+    settledLosses30d: tradeRows.filter((trade) => trade.status === "lost").length,
+    completedDeposits30dKes: completedDepositsKes,
+    completedDepositsCount30d: depositRows.filter((deposit) => deposit.internal_status === "COMPLETED").length,
+    pendingWithdrawalsCount: pendingWithdrawals.count ?? 0,
+    recentUsers: recentUsers.data ?? [],
+    recentTrades: recentTrades.data ?? [],
+    trading: {
+      marketDataEnabled: settings.data.market_data_enabled,
+      ordersConfigured: settings.data.orders_enabled,
+      workerReady,
+      freshTickCount,
+      ready: tradingReady,
+      workerHeartbeatAt: worker.data?.heartbeat_at ?? null,
+    },
+  });
 });
 
 router.get("/api/v1/admin/markets", async (req, res) => {

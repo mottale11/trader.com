@@ -31,7 +31,7 @@ export type StakeBasis = "stake" | "payout";
 
 export type AccountType = "demo" | "real";
 
-export type PlatformMode = "PalOption Trader";
+export type PlatformMode = "Traderprofx Trader";
 
 export type ChartStyle = "area" | "line" | "candle";
 
@@ -93,7 +93,7 @@ export interface Position {
 
 export interface TransactionRecord {
   id: string;
-  type: "trade_stake" | "trade_payout" | "deposit" | "withdrawal" | "demo_reset";
+  type: "trade_stake" | "trade_payout" | "deposit" | "withdrawal" | "withdrawal_refund" | "demo_reset";
   accountType: AccountType;
   amount: number;
   balanceAfter: number;

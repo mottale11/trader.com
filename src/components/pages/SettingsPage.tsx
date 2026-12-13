@@ -225,7 +225,7 @@ export const SettingsPage: React.FC = () => {
                   Identity verification: {user.kycStatus}
                 </div>
                 <div className="text-[12px] text-[var(--text-secondary)]">
-                  M-Pesa deposits via PayHero and server-settled trading are active. Automated KYC identity verification is not yet connected; withdrawals remain disabled.
+                  M-Pesa deposits use PayHero STK Push. M-Pesa withdrawals are submitted as manual admin requests; other payment methods are coming soon.
                 </div>
               </div>
             </div>

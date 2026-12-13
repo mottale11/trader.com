@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { backendRequest, BackendApiError } from "../../lib/backendApi";
 import { useTrading } from "../../context/TradingContext";
-import { MpesaLogo } from "../ui/PaymentLogos";
+import { MpesaLogo, UsdtLogo, VisaLogo } from "../ui/PaymentLogos";
 
 type DepositStatus =
   | "INITIATED"
@@ -497,6 +497,22 @@ export const PayHeroDepositPage: React.FC = () => {
             </div>
           </section>
         )}
+
+        <section className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
+          <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">Other deposit methods</h2>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {[
+              { label: "USDT", logo: <UsdtLogo className="h-9 w-9 rounded-lg" /> },
+              { label: "Visa / Mastercard", logo: <VisaLogo className="h-9 w-9 rounded-lg" /> },
+            ].map((method) => (
+              <div key={method.label} className="flex items-center gap-3 rounded-lg border border-[var(--border-main)] bg-[var(--bg-secondary)] p-3 opacity-75">
+                {method.logo}
+                <span className="flex-1 text-[12px] font-semibold">{method.label}</span>
+                <span className="rounded-full border border-[var(--border-main)] px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-[var(--text-muted)]">Coming soon</span>
+              </div>
+            ))}
+          </div>
+        </section>
 
         <section className="overflow-hidden rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)]">
           <div className="border-b border-[var(--border-main)] px-4 py-3">

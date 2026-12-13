@@ -38,7 +38,7 @@ export const LiveChatDrawer: React.FC = () => {
               Live Support
             </div>
             <div className="text-[11px] font-medium text-[var(--success)]">
-              PalOption Desk · Online
+              Traderprofx Desk · Online
             </div>
           </div>
         </div>
@@ -92,7 +92,7 @@ export const LiveChatDrawer: React.FC = () => {
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Message PalOption Support..."
+          placeholder="Message Traderprofx Support..."
           className="flex-1 h-9 px-3 rounded-lg bg-[var(--bg-input)] border border-[var(--border-main)] text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--gold-primary)]"
         />
         <button

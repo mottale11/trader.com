@@ -206,7 +206,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `paloption-${selectedInstrument.symbol}-ticks.csv`;
+    link.download = `traderprofx-${selectedInstrument.symbol}-ticks.csv`;
     link.click();
     URL.revokeObjectURL(url);
     pushToast({

@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import { ArrowRight, ArrowUpRight, Moon, Sun } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
-import { PalOptionLogo } from "../ui/PalOptionLogo";
+import { TraderprofxLogo } from "../ui/TraderprofxLogo";
 
-const HERO_IMG = "/src/assets/images/hero_paloption_desk_1796721863744.jpg";
+const HERO_IMG = "/src/assets/images/hero_traderprofx_desk_1796721863744.jpg";
 
 export const LandingPage: React.FC = () => {
   const {
@@ -43,7 +43,7 @@ export const LandingPage: React.FC = () => {
             }}
             className="whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--gold-primary)] rounded-lg"
           >
-            <PalOptionLogo size={30} showWordmark />
+            <TraderprofxLogo size={30} showWordmark />
           </a>
 
           {/* Zone 2: Concise single-line navigation links */}
@@ -102,7 +102,7 @@ export const LandingPage: React.FC = () => {
               {/* Left Proposition Column */}
               <div className="lg:col-span-6 flex flex-col justify-center">
                 <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--gold-primary)] mb-4">
-                  <span>PalOption Synthetic Markets</span>
+                  <span>Traderprofx Synthetic Markets</span>
                   <span aria-hidden="true" className="text-[var(--text-muted)]">
                     ·
                   </span>
@@ -157,7 +157,7 @@ export const LandingPage: React.FC = () => {
                   {!heroImgFailed ? (
                     <img
                       src={HERO_IMG}
-                      alt="PalOption institutional trading desk showing dark candlestick charts with warm gold lighting"
+                      alt="Traderprofx institutional trading desk showing dark candlestick charts with warm gold lighting"
                       referrerPolicy="no-referrer"
                       onError={() => setHeroImgFailed(true)}
                       className="w-full h-full object-cover lg:h-full"
@@ -165,7 +165,7 @@ export const LandingPage: React.FC = () => {
                   ) : (
                     <div className="w-full h-full min-h-[300px] bg-gradient-to-br from-[#1B1F27] via-[#151922] to-[#111318] flex flex-col justify-between p-6">
                       <div className="text-[12px] font-semibold text-[var(--gold-primary)]">
-                        PalOption Execution Desk
+                        Traderprofx Execution Desk
                       </div>
                       <div className="font-mono-num text-[24px] font-bold text-[#F5F6F8]">
                         Volatility 10 (1s) · 9,255.68
@@ -203,7 +203,7 @@ export const LandingPage: React.FC = () => {
       <footer className="border-t border-[var(--border-main)] bg-[var(--bg-secondary)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-5">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <PalOptionLogo size={26} showWordmark />
+            <TraderprofxLogo size={26} showWordmark />
 
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[12.5px] text-[var(--text-secondary)]">
               <button
@@ -268,7 +268,7 @@ export const LandingPage: React.FC = () => {
               suitable for all investors. Virtual demo funds do not represent live capital.
             </p>
             <span className="whitespace-nowrap shrink-0">
-              © {new Date().getFullYear()} PalOption
+              © {new Date().getFullYear()} Traderprofx
             </span>
           </div>
         </div>

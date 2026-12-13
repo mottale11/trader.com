@@ -2,7 +2,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  /* Light Theme — PalOption Refined Gold */
+  /* Light Theme — Traderprofx Refined Gold */
   --gold-primary: #D9A91F;
   --gold-hover: #C69817;
   --gold-pressed: #B38710;
@@ -44,7 +44,7 @@
 }
 
 .dark {
-  /* Default Theme — PalOption Premium Midnight Gold */
+  /* Default Theme — Traderprofx Premium Midnight Gold */
   --gold-primary: #F5C542;
   --gold-hover: #FFD65A;
   --gold-pressed: #DDAF28;
